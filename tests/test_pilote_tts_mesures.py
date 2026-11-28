@@ -59,3 +59,49 @@ async def test_asr_error_and_silence(tmp_path, monkeypatch):
     assert not list(cache.glob("*.json"))
     event = json.loads(next((cache / "events").glob("*.json")).read_text())
     assert event["error"] == "quota" and event["calls"] == 1
+
+
+def test_acoustique_signes_silence_et_mesure_incerte(tmp_path):
+    import math
+    import subprocess
+
+    def chirp(start, end):
+        phase = 0
+        for i in range(16000):
+            phase += 2 * math.pi * (start + (end - start) * i / 16000) / 16000
+            yield 10000 * math.sin(phase)
+
+    reference = wav_file(tmp_path / "source.wav", chirp(125, 240))
+    candidate = wav_file(tmp_path / "candidat.wav", chirp(240, 125))
+
+    def run():
+        command = [
+            "uv",
+            "run",
+            "--offline",
+            "--with",
+            "praat-parselmouth",
+            "--with",
+            "scipy",
+            "python",
+            mesures.__file__,
+            "acoustique",
+            "--reference",
+            str(reference),
+            "--candidate",
+            str(candidate),
+            "--bounds",
+            "0.12",
+            "0.88",
+        ]
+        return json.loads(subprocess.check_output(command, text=True))
+
+    rising = run()
+    assert rising["reference"]["delta_st"] > 4 and rising["candidate"]["delta_st"] < -3
+    assert rising["delta_error_st"] is None or rising["delta_error_st"] > 7
+    wav_file(candidate, chirp(125, 240))
+    same = run()
+    assert same["status"] == "ok" and same["delta_error_st"] < 0.2
+    wav_file(candidate, [0] * 16000)
+    silent = run()
+    assert silent["status"] == "incertain" and silent["delta_error_st"] is None

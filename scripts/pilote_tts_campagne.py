@@ -236,6 +236,9 @@ def audit(run, listening=None):
     view = listening if listening is not None else read(run / "listening.json")
     if [p["id"] for p in view["phrases"]] != list(QUESTIONS):
         raise ValueError("Campagne incomplète")
+    audio_hashes = set()
+    renders_s = 0.0
+    pilot_s = 0.0
     for phrase in view["phrases"]:
         pid = phrase["id"]
         if set(phrase["selected"]) != set(ARMS):
@@ -266,6 +269,8 @@ def audit(run, listening=None):
                 ):
                     raise ValueError("Mesure sans WAV correspondant")
                 require_asr(measured["asr"], measured["sha256"])
+                audio_hashes.add(measured["sha256"])
+                renders_s += receipt["seconds"]
                 if n == slot and (
                     asset(run, selected["file"]) != audio.resolve()
                     or selected["metrics"]["sha256"] != measured["sha256"]
@@ -282,7 +287,25 @@ def audit(run, listening=None):
             or any(t["model"] != "gemini-4-neon-low" or not t["read_files"] for t in traces)
         ):
             raise ValueError("Trace de pilotage incomplète")
-    return {"status": "complete", "phrases": 2, "slots": 14, "selected": 6, "human_votes": "à recueillir"}
+        pilot_s += sum(t["seconds"] for t in traces)
+    asr_events = [read(p) for p in (run / "cache-asr/events").glob("*.json")]
+    return {
+        "status": "complete",
+        "phrases": 2,
+        "slots": 14,
+        "distinct_generated_wavs": len(audio_hashes),
+        "selected": 6,
+        "conditions": ARMS,
+        "synthesis_s": round(renders_s, 2),
+        "verified_pilot_calls": 8,
+        "pilot_s": round(pilot_s, 2),
+        "asr_calls": sum(e["calls"] for e in asr_events),
+        "asr_cache_hits": sum(e["cache_hit"] for e in asr_events),
+        "asr_errors": sum(bool(e["error"]) for e in asr_events),
+        "asr_s": round(sum(e["latency_s"] for e in asr_events), 2),
+        "monetary_cost": None,
+        "human_votes": "à consulter séparément dans le laboratoire",
+    }
 
 
 def require_asr(record, expected_sha):

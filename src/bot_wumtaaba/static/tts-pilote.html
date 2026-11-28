@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Relecture de Charly · Wuumtaaba</title>
+  <link rel="stylesheet" href="/admin/assets/admin-shell.css">
+  <link rel="stylesheet" href="/admin/tts/assets/tts.css">
+  <link rel="stylesheet" href="/admin/tts/assets/tts-pilote.css">
+  <script defer src="/admin/assets/admin-shell.js"></script>
+  <script defer src="/admin/tts/assets/tts-pilote.js"></script>
+</head>
+<body class="admin-workspace"><aside data-admin-sidebar></aside><main>
+  <a href="/admin/tts">← Synthèse vocale</a>
+  <h1>Relecture de Charly</h1>
+  <p>Écoutez chaque extrait de <i>L’affaire de Makosso</i>. Corrigez les mots entendus avant de valider la transcription pour l’entraînement.</p>
+  <header class="pilot-tools"><strong id="progress">Chargement…</strong><a id="export" href="/admin/api/tts/pilote/export" hidden>Télécharger les extraits validés (.zip)</a></header>
+  <section id="clips" aria-label="Extraits à réviser"></section>
+  <template id="clip-template"><article>
+    <header><h2></h2><span class="clip-status"></span></header>
+    <audio controls preload="none"></audio>
+    <div class="candidates">
+      <section><h3>Passage Carbon</h3><p class="carbon" lang="mos"></p><small class="note"></small></section>
+      <section><h3>Neon Low · extrait seul</h3><p class="neon" lang="mos"></p></section>
+    </div>
+    <label>Transcription à conserver<textarea lang="mos" maxlength="2048" rows="3"></textarea></label>
+    <div class="actions">
+      <button type="button" data-action="approved">Valider</button>
+      <button type="button" data-action="pending">Sauver le brouillon</button>
+      <button type="button" data-action="rejected">Écarter</button>
+    </div>
+    <p class="message" role="status"></p>
+  </article></template>
+</main></body></html>

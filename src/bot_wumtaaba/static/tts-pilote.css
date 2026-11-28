@@ -1,0 +1,20 @@
+main { width: 100% }
+main > a, .pilot-tools a { color: #215b48; font-weight: 650 }
+main > h1 { margin-top: 12px }
+.pilot-tools, article header, .actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap }
+.pilot-tools, article header { justify-content: space-between }
+.pilot-tools { margin: 18px 0 }
+article { padding: clamp(16px,3vw,28px); border: 1px solid #d4dfd6; border-radius: 12px; background: white; margin-bottom: 18px }
+article h2 { margin: 0; font-size: 21px }
+article h3 { margin: 0; font-size: 15px }
+article p { margin: 6px 0 }
+article audio { margin: 16px 0 12px }
+.clip-status { color: #445c51 }
+.candidates { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; margin: 0 0 18px }
+.candidates section { background: #f2f5f0; padding: 12px; border-radius: 7px; overflow-wrap: anywhere }
+.note { color: #52685a }
+article label, article textarea { display: block; width: 100% }
+article textarea { margin: 5px 0 12px }
+.actions button:not(:first-child) { background: #eef3f0; color: #214234 }
+.message { min-height: 1.4em }
+@media (max-width: 700px) { .candidates { grid-template-columns: 1fr } }

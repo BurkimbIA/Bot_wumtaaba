@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synthèse vocale · Wuumtaaba</title>
+  <link rel="stylesheet" href="/admin/assets/admin-shell.css">
+  <link rel="stylesheet" href="/admin/tts/assets/tts.css">
+  <script defer src="/admin/assets/admin-shell.js"></script>
+  <script defer src="/admin/tts/assets/tts.js"></script>
+</head>
+<body class="admin-workspace"><aside data-admin-sidebar></aside><main>
+  <h1>Synthèse vocale</h1>
+  <p>SparkTTS V4 · Sur ce Mac</p>
+  <p><a href="/admin/tts/pilote">Réviser les extraits de Charly</a></p>
+  <p><a href="/admin/tts/ecoute">Écouter et comparer trois lectures en mooré</a></p>
+  <form id="synthesis">
+    <label for="text">Texte en mooré</label>
+    <textarea id="text" lang="mos" maxlength="512" required rows="4">Laafi bala.</textarea>
+    <button type="submit">Synthétiser</button>
+  </form>
+  <p id="status" role="status"></p>
+  <audio id="audio" aria-label="Synthèse en mooré" controls hidden></audio>
+</main></body></html>

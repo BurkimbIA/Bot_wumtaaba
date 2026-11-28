@@ -1,0 +1,17 @@
+* {box-sizing:border-box}
+body {margin:0;background:#faf9f4;color:#183d34}
+.admin-workspace main {max-width:64rem; padding:clamp(12px,2vw,32px); font: 16px/1.5 system-ui,sans-serif}
+h1 {font-size:28px} h2 {font-size:20px} h1,h2,h3 {font-weight:600}
+article {background:white;border:1px solid #d4dfd6;border-radius:12px;padding:clamp(16px,3vw,28px);margin:24px 0 32px}
+.tracks {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.track {min-width:0;background:#f2f5f0;border-radius:8px;padding:16px}
+.track h3 {margin:0 0 8px} audio {display:block;width:100%;margin-bottom:8px}
+details summary,button {cursor:pointer;min-height:44px}
+.bounds,.actions {display:flex;flex-wrap:wrap;gap:8px} .bounds input {display:block;width:6rem;min-height:44px}
+fieldset {margin:24px 0 8px;border:0;padding:0}legend {font-weight:600}
+fieldset label {display:inline-flex;align-items:center;padding:0 8px;min-height:44px;gap:4px}
+textarea {display:block;width:100%;min-height:65px;margin:4px 0 8px} button {padding:8px 14px}
+.primary,#close {color:white;background:#215b48} small {display:block;font-size:14px}
+pre {max-height:22rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+:focus-visible {outline:3px solid #215b48;outline-offset:2px}[hidden]{display:none!important}
+@media (max-width:700px){.tracks{grid-template-columns:1fr}}

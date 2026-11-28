@@ -229,4 +229,8 @@ def install_admin(app, settings):
     install_check_inference(router, settings, authorized, same_origin)
     from .dev_simulator import install_simulator
     install_simulator(router, settings, authorized, same_origin)
+    if getattr(app.state, "environment", None) == "development":
+        from .dev_tts import install_tts
+
+        install_tts(router, authorized, same_origin)
     app.include_router(router)

@@ -14,6 +14,7 @@ import logging
 import os
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -125,6 +126,49 @@ def asset(run, name):
     return path
 
 
+def transcribe(run, wav, expected, measurements):
+    cache = run / "cache-asr"
+    digest = sha(wav.read_bytes())
+    failures = [
+        entry
+        for p in (cache / "events").glob("*.json")
+        if (entry := read(p))["wav_sha256"] == digest and entry["error"]
+    ]
+    if len(failures) >= 2:
+        raise ValueError("Limite de deux tentatives ASR échouées pour ce WAV")
+    return asyncio.run(measurements.evaluate_asr(wav, expected, cache))
+
+
+def pilot_action(run, phrase, key, action, *args):
+    """Un seul résultat validé par décision ; au maximum une nouvelle tentative après échec."""
+    trace = run / "agy-spark" / phrase / f"{key}.json"
+    if trace.exists():
+        return action(run, phrase, *args)
+    attempts = run / "pilot-attempts" / phrase / key
+    prior = list(attempts.glob("*.json"))
+    if len(prior) >= 2:
+        raise ValueError(f"Limite des tentatives de pilotage atteinte : {phrase}/{key}")
+    entry = attempts / f"{len(prior) + 1}.json"
+    record = {"state": "running", "model": "gemini-4-neon-low", "cost": None}
+    atomic(entry, record)
+    started = time.monotonic()
+    try:
+        decision = action(run, phrase, *args)
+    except Exception as exc:
+        atomic(
+            entry,
+            {
+                **record,
+                "state": "failed",
+                "reason": type(exc).__name__,
+                "latency_s": round(time.monotonic() - started, 3),
+            },
+        )
+        raise
+    atomic(entry, {**record, "state": "complete", "latency_s": round(time.monotonic() - started, 3)})
+    return decision
+
+
 def get_measure(run, phrase, arm, slot, receipt, config, measurements):
     out = run / "metrics" / phrase / arm / f"{slot}.json"
     audio = asset(run, receipt["wav"])
@@ -137,7 +181,7 @@ def get_measure(run, phrase, arm, slot, receipt, config, measurements):
         return saved
     expected = config["spark"]["phrases"][phrase]["text"]
     reference = asset(run, config["originals"][phrase]["file"])
-    asr = asyncio.run(measurements.evaluate_asr(audio, expected, run / "cache-asr"))
+    asr = transcribe(run, audio, expected, measurements)
     bounds = config["bounds"][phrase]
     acoustics = measurements.evaluate_acoustics(reference, audio, tuple(bounds) if bounds else None)
     item = {"sha256": receipt["sha256"], "asr": asr, "acoustics": acoustics}
@@ -170,10 +214,8 @@ def run_campaign(run):
         original = cfg["originals"][phrase]
         human_path = run / "metrics" / phrase / "human.json"
         if not human_path.exists():
-            human = asyncio.run(
-                measurements.evaluate_asr(
-                    asset(run, original["file"]), cfg["spark"]["phrases"][phrase]["text"], run / "cache-asr"
-                )
+            human = transcribe(
+                run, asset(run, original["file"]), cfg["spark"]["phrases"][phrase]["text"], measurements
             )
             atomic(human_path, human)
         selected = {}
@@ -184,7 +226,7 @@ def run_campaign(run):
                 if job.exists():
                     action = read(job)
                 elif arm == "neon":
-                    action = spark.choisir(run, phrase, slot, observations)
+                    action = pilot_action(run, phrase, f"choisir-{slot}", spark.choisir, slot, observations)
                     frozen(job, action)
                 else:
                     ref, seed = cfg["baseline"] if arm == "baseline" else cfg["rules"][slot - 1]
@@ -201,7 +243,7 @@ def run_campaign(run):
             if decision_path.exists():
                 decision = read(decision_path)
             elif arm == "neon":
-                decision = spark.retenir(run, phrase, observations)
+                decision = pilot_action(run, phrase, "retenir", spark.retenir, observations)
             else:
                 decision = {"slot": rule_winner(phrase, observations), "reason": "politique préenregistrée"}
             if type(decision["slot"]) is not int or not 1 <= decision["slot"] <= count:
@@ -330,7 +372,19 @@ def main():
         run.mkdir(parents=True, exist_ok=True)
         with (run / ".campaign.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            run_campaign(run)
+            try:
+                run_campaign(run)
+            except Exception as exc:
+                atomic(
+                    run / "campaign-state.json",
+                    {
+                        "status": "incomplete",
+                        "error": type(exc).__name__,
+                        "generated": len(list((run / "spark").glob("*/*/*/audio.wav"))),
+                    },
+                )
+                raise
+            atomic(run / "campaign-state.json", audit(run))
     print(json.dumps(audit(run), ensure_ascii=False))
 
 

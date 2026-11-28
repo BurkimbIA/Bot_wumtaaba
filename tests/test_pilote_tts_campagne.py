@@ -113,3 +113,19 @@ def test_departage_tonal_uniquement_si_les_fenetres_sont_fiables():
     assert camp.rule_winner("charly-05", items) == 1
     items[0]["delta_error_st"] = None
     assert camp.rule_winner("q1", items) == 1
+
+
+def test_echec_pilotage_borne_et_tracable(tmp_path):
+    calls = []
+
+    def failure(*args):
+        calls.append(args)
+        raise RuntimeError("réponse invalide")
+
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            camp.pilot_action(tmp_path, "q1", "choisir-1", failure, 1, [])
+    with pytest.raises(ValueError, match="Limite"):
+        camp.pilot_action(tmp_path, "q1", "choisir-1", failure, 1, [])
+    assert len(calls) == 2
+    assert camp.read(tmp_path / "pilot-attempts/q1/choisir-1/2.json")["state"] == "failed"

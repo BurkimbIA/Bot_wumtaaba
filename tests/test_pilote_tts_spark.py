@@ -60,3 +60,27 @@ def test_silence_budget_and_path(run):
     (run / "ref.wav").symlink_to(run.parent / "outside.wav")
     with pytest.raises(ValueError, match="hors campagne"):
         spark.generate(run, "q1", "neon", 1, "voice", 4)
+
+
+def test_neon_typed_decision_and_cache(run, monkeypatch):
+    def skill(context, mode):
+        assert mode == "choisir" and context["catalog"]["text"] == "Tɩ bõe"
+        return dict(protocol="wuumtaaba-spark-neon-v1", ref="voice", seed=4, reason="premier essai"), {}
+
+    monkeypatch.setattr(spark, "_read_skill", skill)
+    decision = spark.choisir(run, "q1", 1, [])
+    assert decision["seed"] == 4
+    monkeypatch.setattr(spark, "_read_skill", lambda *a: pytest.fail("Appel répété"))
+    assert spark.choisir(run, "q1", 1, []) == decision
+    with pytest.raises(ValueError, match="Contexte"):
+        spark.choisir(run, "q1", 1, ["différent"])
+
+
+def test_refuses_extra_action_field(run, monkeypatch):
+    monkeypatch.setattr(
+        spark,
+        "_read_skill",
+        lambda *args: (dict(protocol="wuumtaaba-spark-neon-v1", slot=1, reason="ok", text="modifié"), {}),
+    )
+    with pytest.raises(ValueError, match="Champs"):
+        spark.retenir(run, "q1", [])

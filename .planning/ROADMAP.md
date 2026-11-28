@@ -2,7 +2,7 @@
 
 ## Phases
 
-- [ ] **Phase 1: Pilote Neon SparkTTS** — comparer les trois méthodes sur deux cas de développement avec audio, mesures et écoute.
+- [x] **Phase 1: Pilote Neon SparkTTS** — comparer les trois méthodes sur deux cas de développement avec audio, mesures et écoute. (completed 2026-11-28)
 - [ ] **Phase 2: Généralisation sur phrases réservées** — décider si le gain se maintient sur des accords oraux inédits.
 
 ## Phase Details
@@ -21,9 +21,9 @@
 
 **Plans**: 3 plans vérifiés.
 
-- [ ] [01-01 · Commandes SparkTTS depuis Antigravity](phases/01-pilote-neon-sparktts/01-01-PLAN.md)
-- [ ] [01-02 · Transcription indépendante et mesures acoustiques](phases/01-pilote-neon-sparktts/01-02-PLAN.md)
-- [ ] [01-03 · Campagne comparative et écoute en aveugle](phases/01-pilote-neon-sparktts/01-03-PLAN.md)
+- [x] [01-01 · Commandes SparkTTS depuis Antigravity](phases/01-pilote-neon-sparktts/01-01-PLAN.md)
+- [x] [01-02 · Transcription indépendante et mesures acoustiques](phases/01-pilote-neon-sparktts/01-02-PLAN.md)
+- [x] [01-03 · Campagne comparative et écoute en aveugle](phases/01-pilote-neon-sparktts/01-03-PLAN.md)
 **UI hint**: yes
 
 ### Phase 2: Généralisation sur phrases réservées
@@ -43,5 +43,5 @@
 
 | Phase | Plans terminés | État | Date de fin |
 |---|---|---|---|
-| 1. Pilote Neon SparkTTS | 0/3 | Plans vérifiés | — |
-| 2. Généralisation sur phrases réservées | 0 | En attente du pilote | — |
+| 1. Pilote Neon SparkTTS | 3/3 | Complete    | 2026-11-28 |
+| 2. Généralisation sur phrases réservées | 0 | À planifier après écoute | — |

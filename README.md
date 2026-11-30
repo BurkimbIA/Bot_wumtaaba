@@ -34,11 +34,12 @@ La base conserve les contacts, conversations, messages entrants/sortants, statut
 
 - `calendrier` : échéances du commerçant, à 9 h au Burkina Faso.
 - Fournir le numéro international du client dans le brouillon pour préparer ses rappels.
-- Le client envoie lui-même `ACCEPTER WT-référence` au bot : les deux destinataires peuvent alors recevoir les rappels J−1/J0. Le commerçant transmet la référence au client.
+- Le commerçant reçoit son rappel J−1/J0 sans condition liée au client. Le bouton **Rappeler le client** ouvre sa discussion WhatsApp avec le client, le rappel déjà écrit (montant restant, date, objet, référence) : le message part de son propre numéro.
+- Pour que le bot écrive aussi au client, celui-ci envoie lui-même `ACCEPTER WT-référence` au bot. Le commerçant transmet la référence au client.
 - `REFUSER WT-référence` retire ce consentement ; `STOP` suspend les rappels du numéro. Après STOP, envoyer `rappels oui`, puis renouveler les consentements client nécessaires.
 - `regle WT-référence` : le commerçant clôture son accord et annule ses rappels à venir.
 
-Un contrôle avant chaque envoi vérifie consentement, STOP, état de l’accord et fenêtre de conversation. En dehors de la fenêtre de texte libre retenue de 23 heures, un modèle approuvé par Meta est requis. Le modèle `wuumtaaba_rappel_echeance_v1` est soumis, **en attente d’approbation** ; les rappels concernés restent bloqués tant qu’il n’est pas configuré après approbation. Un envoi ambigu n’est pas retenté automatiquement.
+Un contrôle avant chaque envoi vérifie consentement, STOP, état de l’accord et fenêtre de conversation. En dehors de la fenêtre de texte libre retenue de 23 heures, un modèle approuvé par Meta est requis. Le modèle `wuumtaaba_rappel_echeance_v1` est soumis, **en attente d’approbation** ; les rappels concernés restent bloqués tant qu’il n’est pas configuré après approbation. Un envoi ambigu n’est pas retenté automatiquement. Le rappel du commerçant utilise son propre modèle, `MERCHANT_REMINDER_TEMPLATE_NAME`. Le bouton de ce modèle pointe vers `/rappel/<jeton signé>`, qui recalcule le montant au clic puis redirige vers la discussion avec le client.
 
 Le calendrier est intégré à la base et consultable dans WhatsApp, sans synchronisation Google Calendar. Voir [le schéma et l’exploitation](docs/DATABASE.md).
 

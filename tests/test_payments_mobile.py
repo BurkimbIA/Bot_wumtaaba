@@ -314,7 +314,8 @@ def test_partial_payment_refreshes_already_queued_reminder(store, kind):
         time.time(),
     )
     with store.lock, store.db:
-        reminder = store.db.execute("SELECT id FROM reminders LIMIT 1").fetchone()[0]
+        # Rappel du client : celui du commerçant a son propre format (bouton « Rappeler le client »).
+        reminder = store.db.execute("SELECT id FROM reminders WHERE role='customer' LIMIT 1").fetchone()[0]
         out = store.queue_outbox(OWNER, payload)
         store.db.execute(
             "UPDATE outbox SET category='reminder',reminder_id=%s WHERE id=%s", (reminder, out)

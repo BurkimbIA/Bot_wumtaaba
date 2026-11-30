@@ -464,7 +464,7 @@ class Store:
             else:
                 self.db.execute(
                     "UPDATE reminders SET status=CASE WHEN outbox_id IS NULL THEN 'pending_consent' "
-                    "ELSE 'cancelled_consent' END WHERE event_id=%s "
+                    "ELSE 'cancelled_consent' END WHERE event_id=%s AND role='customer' "
                     "AND status IN('pending','pending_consent','blocked_template','queued')",
                     (identifier,),
                 )
@@ -485,7 +485,7 @@ class Store:
                 self.db.execute("UPDATE customer_consents SET granted=0,updated_at=%s WHERE phone=%s", (time.time(), sender))
                 self.db.execute(
                     "UPDATE reminders SET status=CASE WHEN outbox_id IS NULL THEN 'pending_consent' "
-                    "ELSE 'cancelled_consent' END WHERE event_id IN "
+                    "ELSE 'cancelled_consent' END WHERE role='customer' AND event_id IN "
                     "(SELECT agreement_id FROM customer_consents WHERE phone=%s) "
                     "AND status IN('pending','pending_consent','blocked_template','queued')",
                     (sender,),
@@ -575,22 +575,14 @@ class Store:
         for reminder in self.db.execute(
             "SELECT r.id,r.outbox_id,r.scheduled_at,o.content FROM reminders r JOIN outbox o ON o.id=r.outbox_id "
             "WHERE r.event_id=%s AND r.status='queued' AND o.status='pending'", (row["id"],)).fetchall():
-            from .reminders import target
+            from .reminders import refresh_payload
 
-            payload = json.loads(reminder["content"])
-            balance, due = target({**row, "agreement_data": json.dumps(data),
-                                   "scheduled_at": reminder["scheduled_at"]}, paid)
-            if payload.get("type") == "text":
-                payload["text"]["body"] = (f"Rappel pour l’accord {row['reference']} : {balance} F CFA à payer, "
-                    f"échéance {due}. Envoyez STOP pour arrêter les rappels.")
-            elif payload.get("type") == "template":
-                parameters = payload["template"]["components"][0]["parameters"]
-                parameters[1]["text"] = str(balance)
-                parameters[2]["text"] = due
+            payload = refresh_payload(self, reminder["id"], json.loads(reminder["content"]))
             self.db.execute("UPDATE outbox SET content=%s WHERE id=%s", (json.dumps(payload), reminder["outbox_id"]))
             self.db.execute("UPDATE reminders SET payload=%s WHERE id=%s", (json.dumps(payload), reminder["id"]))
             self.db.execute("UPDATE messages SET payload=%s,text=%s WHERE outbox_id=%s",
-                            (json.dumps(payload), payload.get("text", {}).get("body"), reminder["outbox_id"]))
+                            (json.dumps(payload), payload.get("text", {}).get("body")
+                             or payload.get("interactive", {}).get("body", {}).get("text"), reminder["outbox_id"]))
         self._audit("payment_recorded", row["id"], {"payment_id": operation["id"], "amount": amount, "paid": paid, "sender": sender})
 
     def _update_agreement(self, sender, operation, source_message_id=None):

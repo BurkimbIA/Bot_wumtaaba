@@ -121,10 +121,12 @@ def test_stop_then_explicit_resume_requires_client_consent_and_never_requeues(ma
     assert store.db.execute("SELECT COUNT(*) FROM reminders WHERE recipient='merchant' AND status='stopped'").fetchone()[0] == 2
     store.set_reminders_enabled("merchant", True)
     assert store.db.execute("SELECT COUNT(*) FROM reminders WHERE recipient='merchant' AND status='pending'").fetchone()[0] == 2
+    # Le STOP du client arrête ses rappels, pas le rappel privé du commerçant.
     store.set_reminders_enabled("22670000000", False)
-    assert store.db.execute("SELECT COUNT(*) FROM reminders WHERE status='pending'").fetchone()[0] == 0
+    assert store.db.execute("SELECT COUNT(*) FROM reminders WHERE role='customer' AND status='pending'").fetchone()[0] == 0
+    assert store.db.execute("SELECT COUNT(*) FROM reminders WHERE role='merchant' AND status='pending'").fetchone()[0] == 2
     store.set_reminders_enabled("22670000000", True)
-    assert store.db.execute("SELECT COUNT(*) FROM reminders WHERE status='pending'").fetchone()[0] == 0
+    assert store.db.execute("SELECT COUNT(*) FROM reminders WHERE role='customer' AND status='pending'").fetchone()[0] == 0
     # Queued/ambiguous outputs remain permanently attached, even after fresh opt-in.
     row = store.db.execute("SELECT id FROM reminders LIMIT 1").fetchone()[0]
     with store.lock, store.db:

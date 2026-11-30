@@ -23,7 +23,7 @@ from .media import MediaStore
 from .mobile import install_mobile
 from .model_bridge import ModelBridge, install_bridge
 from .portal import PortalConversation
-from .reminders import can_send_outbox, queue_due_reminders
+from .reminders import can_send_outbox, client_link, queue_due_reminders
 from .store import Store
 
 logger = logging.getLogger("wuumtaaba")
@@ -240,6 +240,14 @@ def create_app(settings: Settings | None = None, *, run_worker=True) -> FastAPI:
         if task and task.done():
             raise HTTPException(503, "worker unavailable")
         return {"status": "ok", "service": "wuumtaaba", "version": "0.7.0"}
+
+    @app.get("/rappel/{token}")
+    async def client_reminder_link(token: str):
+        """Bouton du modèle « rappel commerçant » : ouvre la discussion avec le client, montant à jour."""
+        link = client_link(app.state.store, settings, token[:80])
+        if not link:
+            return PlainTextResponse("Ce rappel n’est plus disponible : l’accord est soldé ou clôturé.", 404)
+        return RedirectResponse(link, 302)
 
     @app.get("/webhook", response_class=PlainTextResponse)
     async def verify(request: Request):

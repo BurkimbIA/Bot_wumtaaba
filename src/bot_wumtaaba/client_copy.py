@@ -19,6 +19,36 @@ def _money(value: int) -> str:
     return f"{value:,}".replace(",", " ") + " F CFA"
 
 
+money = _money
+
+
+def short_date(value) -> str:
+    """2033-05-18 → 18/05/2033 ; une valeur illisible est rendue telle quelle."""
+    try:
+        return (value if isinstance(value, date) else date.fromisoformat(str(value))).strftime("%d/%m/%Y")
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def client_reminder(row: dict, amount: int, due) -> str:
+    """Rappel d’échéance que le commerçant envoie au client depuis son propre WhatsApp."""
+    first_name = (row.get("client_name") or "").strip()
+    lines = [f"Bonjour {first_name}," if first_name else "Bonjour,", ""]
+    line = f"Petit rappel : il reste {_money(amount)} à payer le {short_date(due)}"
+    if row.get("product"):
+        line += f" pour {row['product']}"
+    lines += [line + ".", f"Référence : {row['reference']}", "", "Merci !"]
+    return "\n".join(lines)
+
+
+def reminder_link(phone, message: str) -> str | None:
+    """Lien wa.me vers le client, message prérempli ; None sans numéro exploitable."""
+    phone = (phone or "").lstrip("+")
+    if not phone.isdigit():
+        return None
+    return f"https://wa.me/{phone}?text=" + quote(message, safe="")
+
+
 def _draft(data: dict) -> Draft:
     return Draft.model_validate({key: data.get(key) for key in Draft.model_fields if key in data})
 

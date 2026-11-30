@@ -134,7 +134,9 @@ async def test_french_voice_uses_gemini_without_translation(setup):
     s.ai.transcribe.assert_awaited_once()
     s.bia.transcribe.assert_not_called()
     s.bia.translate.assert_not_called()
-    assert state["confirmation"] and op is None and "Transcription française" in str(replies)
+    # Même parcours qu’en mooré : transcription interne, question client en texte.
+    assert op is None and state["asking"] == "client" and "Transcription" not in str(replies)
+    assert "Qui est le client" in str(replies) and not any(r["type"] == "audio" for r in replies)
 
 
 async def test_translation_failure_preserves_original_and_prevents_extraction(setup):
@@ -471,3 +473,51 @@ async def test_moore_key_points_preserve_numbers_and_dates():
     api = AsyncMock()
     api.translate.side_effect = lambda value, **kwargs: value
     assert points in await moore_spoken_summary(api, Draft(key_points=points))
+
+
+async def test_french_merchant_can_type_a_french_national_number(setup):
+    s = setup
+    s.ai.extract.return_value = Draft(product="téléphones")
+    state, _, _ = await s.bot.handle("33600000001", click("new"), {})
+    state, _, _ = await s.bot.handle("33600000001", click("language:moore:" + state["language_choice"]), state)
+    state, _, _ = await s.bot.handle("33600000001", msg("téléphones"), state)
+    state, replies, _ = await s.bot.handle("33600000001", msg("Salif Sawadogo 0612345629"), state)
+    assert "Numéro non reconnu" not in str(replies)
+    assert state["draft"]["client_phone"] == "33612345629" and state["draft"]["client"] == "Salif Sawadogo"
+
+
+async def test_review_without_amounts_shows_no_question_marks(setup):
+    s = setup
+    s.ai.extract.return_value = Draft(
+        client="Salif", product="téléphones", client_phone="22670123456",
+        key_points="Salif prend 10 téléphones, le reste le 13/12. Prix non précisé.",
+        installments=[{"due_date": "2026-12-13", "amount": None, "label": "le reste"}],
+    )
+    state = await begin(s)
+    state, replies, _ = await s.bot.handle("owner", msg("vente"), state)
+    body = replies[-1]["interactive"]["body"]["text"]
+    assert "?" not in body.replace("Prix non précisé.", "")
+    assert "📝 Salif prend 10 téléphones" in body and "• 13/12/2026 · le reste" in body
+    _, replies, op = await s.bot.handle("owner", click("confirm:" + state["confirmation"]), state)
+    # Confirmation mooré courte : vocal + une ligne, sans consigne de rappel inutile.
+    assert replies[0]["type"] == "audio" and "Aucun rappel" not in str(replies) and op
+
+
+@pytest.mark.parametrize("language", ["french", "moore"])
+async def test_confirmation_offers_copy_to_client_in_both_languages(setup, language):
+    s = setup
+    state = await summary(s, language)
+    _, replies, agreement = await s.bot.handle("owner", click("confirm:" + state["confirmation"]), state)
+    share = [r for r in replies if r.get("interactive", {}).get("type") == "cta_url"]
+    assert agreement and len(share) == 1
+    assert share[0]["interactive"]["action"]["parameters"]["url"].startswith("https://wa.me/22670123456?text=")
+
+
+async def test_local_phone_written_in_story_is_kept(setup):
+    s = setup
+    s.ai.extract.return_value = Draft(client="Ali Traoré", total=50000, paid=20000)
+    state = await begin(s, "french")
+    state, replies, _ = await s.bot.handle(
+        "owner", msg("2 sacs de riz à Ali Traoré, 70 12 34 56, pour 50 000 F."), state)
+    assert state["draft"]["client_phone"] == "22670123456" and state["confirmation"]
+    assert "Qui est le client" not in str(replies)

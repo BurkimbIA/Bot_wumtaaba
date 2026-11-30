@@ -140,7 +140,7 @@ class MemoryStore:
         balance = (
             max(0, row["total"] - row["paid"])
             if row.get("total") is not None and row.get("paid") is not None
-            else None
+            else row.get("remaining")
         )
         row["balance"] = balance
         row["status"] = "incomplete" if balance is None else row.get("status", "open")

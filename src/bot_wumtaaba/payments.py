@@ -6,7 +6,8 @@ from uuid import uuid4
 
 from zoneinfo import ZoneInfo
 
-from .domain import buttons, display_name, schedule_status, text
+from .client_copy import send_to_client_button
+from .domain import buttons, display_name, money_line, schedule_status, text
 
 
 def money(amount):
@@ -28,16 +29,19 @@ def detail(store, sender, ref, page=0, app_url=""):
     today = datetime.now(ZoneInfo("Africa/Ouagadougou")).date()
     name = display_name(row.get("client"), row.get("client_family_name"))
     lines = [f"*{name}*" + (f" · {row['product']}" if row.get("product") else "")]
-    lines.append(f"💰 Prix {short(row['total'])} · payé {short(row['paid'])} · *reste {short(row['balance'])}*")
+    if row.get("key_points"):
+        lines.append("📝 " + row["key_points"])
+    amounts = money_line(row["total"], row["paid"], row["balance"])
+    if amounts:
+        lines.append(amounts)
     schedule = schedule_status(row, row.get("paid"), today)
     if schedule:
         lines.append("\n📅 *Échéances*")
         icons = {"paid": "✅", "late": "⚠️", "due": "⏳"}
         for item in schedule:
             when = item["due_date"].strftime("%d/%m/%Y") if item["due_date"] else "date ?"
-            line = f"{icons[item['status']]} {when} — {short(item['amount'])}"
-            if item["label"]:
-                line += f" ({item['label']})"
+            parts = [when, short(item["amount"]) if item["amount"] is not None else None, item["label"]]
+            line = icons[item["status"]] + " " + " · ".join(p for p in parts if p)
             if item["status"] != "paid" and item["covered"]:
                 line += f" · {short(item['covered'])} déjà versés"
             lines.append(line)
@@ -52,8 +56,9 @@ def detail(store, sender, ref, page=0, app_url=""):
     lines.append("\n" + "\n".join(footer))
     if page:
         return history(store, sender, row, page - 1)
-    return [
-        text("\n".join(lines)),
+    made_on = datetime.fromtimestamp(row["created_at"], ZoneInfo("Africa/Ouagadougou")).date()
+    share = send_to_client_button(row, row["reference"], made_on)
+    return [text("\n".join(lines))] + ([share] if share else []) + [
         buttons("Que souhaites-tu faire ?", [(f"history:{row['id']}:1", "Versements"), ("list:0", "Mes accords")]),
     ]
 
@@ -139,7 +144,7 @@ def prepare(store, sender, state, body):
     row = store.get_agreement(sender, state.get("agreement_id", ""))
     if row is None:
         return {}, [text("Accord introuvable. Reprends depuis Mes accords.")], None
-    if row["balance"] is None:
+    if row["balance"] is None or row.get("total") is None or row.get("paid") is None:
         return {}, [text("Le prix total ou le montant déjà payé n’est pas renseigné. Aucun paiement ajouté.")], None
     clean = re.sub(r"[ \u00a0\u202f]", "", body.strip())
     clean = re.sub(r"(?i)(?:fcfa|francscfa|francs)?[.!]?$", "", clean)
@@ -189,7 +194,7 @@ def prepare(store, sender, state, body):
 
 
 def start(row):
-    if row["balance"] is None:
+    if row["balance"] is None or row.get("total") is None or row.get("paid") is None:
         return {}, [text("Le prix total ou le montant déjà payé n’est pas renseigné. Aucun paiement ajouté.")], None
     if not row["balance"]:
         return {}, [text("Cet accord est déjà soldé. Aucun paiement ajouté.")], None

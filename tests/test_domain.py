@@ -130,6 +130,15 @@ def test_installments_fill_remainder_and_final_date_in_code():
     )
     assert [i.amount for i in draft.installments] == [30000, 15000]
     assert str(draft.due_date) == "2027-01-31" and draft.balance == 45000
-    assert "• 07/12/2026 — 30 000 F (10 téléphones)" in draft.summary()
+    assert "• 07/12/2026 · 30 000 F · 10 téléphones" in draft.summary()
     # Revalidation from stored JSON is stable.
     assert Draft.model_validate(draft.model_dump(mode="json")) == draft
+
+
+def test_stated_remaining_is_kept_when_price_is_unknown():
+    draft = Draft(client="Ali", remaining=15000,
+                  installments=[{"due_date": "2026-12-31", "amount": None, "label": "le reste"}])
+    assert draft.balance == 15000
+    assert [i.amount for i in draft.installments] == [15000] and str(draft.due_date) == "2026-12-31"
+    # Prix et payé connus : le code calcule, le reste annoncé ne remplace pas le calcul.
+    assert Draft(total=30000, paid=10000, remaining=5000).balance == 20000

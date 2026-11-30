@@ -23,6 +23,7 @@ function appendReply(reply){
  const actions=node('div','reply-actions');
  function choice(id,title,description){if(typeof id!=='string'||typeof title!=='string')return;const button=node('button','',title);button.type='button';button.setAttribute('data-control','');if(description)button.append(node('small','',description));button.onclick=()=>sendTurn({action:id},title);actions.append(button);}
  if(interactive.type==='button'){for(const entry of interactive.action?.buttons||[]){const value=entry.reply||entry;choice(value.id,value.title);}}
+ if(interactive.type==='cta_url'){const p=interactive.action?.parameters||{};if(typeof p.url==='string'&&p.url.startsWith('https://wa.me/')){const link=node('a','cta-link','🔗 '+(p.display_text||'Ouvrir'));link.href=p.url;link.target='_blank';link.rel='noopener noreferrer';actions.append(link);}}
  if(interactive.type==='list'){for(const section of interactive.action?.sections||[]){if(section.title)actions.append(node('p','reply-group',section.title));for(const row of section.rows||[])choice(row.id,row.title,row.description);}}
  if(actions.childNodes.length)view.content.append(actions);
 }

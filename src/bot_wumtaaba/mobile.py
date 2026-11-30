@@ -6,11 +6,39 @@ import secrets
 import time
 from collections import deque
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
+from .domain import display_name, schedule_status
+
+# Ordre alphabétique du nom de famille, comme « Mes accords » dans WhatsApp.
+FAMILY_ORDER = ("lower(COALESCE(NULLIF(a.data::jsonb->>'client_family_name',''),"
+                "NULLIF(a.client_name,''),'\uffff'))")
 CLIENT_KEY = "CASE WHEN COALESCE(a.client_phone,'')<>'' THEN 'phone:'||a.client_phone ELSE 'agreement:'||a.id END"
-BALANCE = "CASE WHEN a.total IS NOT NULL AND a.paid IS NOT NULL THEN GREATEST(a.total-a.paid,0) END"
+BALANCE = ("CASE WHEN a.total IS NOT NULL AND a.paid IS NOT NULL THEN GREATEST(a.total-a.paid,0) "
+           "ELSE NULLIF(a.data::jsonb->>'remaining','')::bigint END")
 INCOMPLETE = "a.client_name IS NULL OR a.product IS NULL OR a.total IS NULL OR a.paid IS NULL OR a.due_date IS NULL"
+
+
+def is_late(data, paid, total, due_date, today):
+    """En retard si une échéance passée n’est pas couverte ; sans plan, la date unique."""
+    if total is None or paid is None or paid >= total:
+        return False
+    schedule = schedule_status({**data, "total": total}, paid, today)
+    if schedule:
+        return any(item["status"] == "late" for item in schedule)
+    return bool(due_date) and due_date < today.isoformat()
+
+
+def _json(value):
+    import json
+
+    try:
+        return json.loads(value) if isinstance(value, str) else (value or {})
+    except ValueError:
+        return {}
 
 
 def digest(value):
@@ -125,11 +153,16 @@ def install_mobile(app):
                 "COALESCE(SUM(total),0) AS total,COALESCE(SUM(paid),0) AS paid,"
                 f"COALESCE(SUM({BALANCE}),0) AS balance,"
                 f"COUNT(*) FILTER (WHERE {INCOMPLETE}) AS incomplete,"
-                "COALESCE(SUM(CASE WHEN total>paid AND due_date<CURRENT_DATE::text THEN 1 ELSE 0 END),0) AS overdue "
+                "0 AS overdue "
                 "FROM agreements a WHERE sender=%s",
                 (sender,),
             ).fetchone()
-        return {**dict(row), "sender": sender, "updated_at": time.time()}
+            open_rows = store.db.execute(
+                "SELECT data,total,paid,due_date FROM agreements WHERE sender=%s AND total>paid", (sender,)
+            ).fetchall()
+        today = datetime.now(ZoneInfo("Africa/Ouagadougou")).date()
+        overdue = sum(is_late(_json(r["data"]), r["paid"], r["total"], r["due_date"], today) for r in open_rows)
+        return {**dict(row), "overdue": overdue, "sender": sender, "updated_at": time.time()}
 
     @router.get("/clients")
     async def clients(
@@ -165,15 +198,28 @@ def install_mobile(app):
             rows = store.db.execute(
                 f"SELECT a.id,a.reference,COALESCE(a.client_name,'Client non renseigné') AS client,a.client_phone,"
                 f"COALESCE(a.product,'Produit non renseigné') AS product,a.total,a.paid,{BALANCE} AS balance,a.due_date,a.created_at,"
-                f"{CLIENT_KEY} AS client_id FROM agreements a WHERE a.sender=%s "
+                f"{CLIENT_KEY} AS client_id,a.data::jsonb->>'client_family_name' AS client_family_name,a.data "
+                "FROM agreements a WHERE a.sender=%s "
                 "AND (strpos(search_fold(COALESCE(a.client_name,'')||' '||COALESCE(a.product,'')||' '||COALESCE(a.reference,'')),search_fold(%s))>0) "
                 f"AND (%s='' OR {CLIENT_KEY}=%s) "
                 "AND (%s='all' OR (%s='open' AND a.total>a.paid) OR (%s='settled' AND a.total=a.paid) "
-                "OR (%s='overdue' AND a.total>a.paid AND a.due_date<CURRENT_DATE::text)) "
-                "ORDER BY a.created_at DESC,a.id LIMIT 26 OFFSET %s",
+                # Large en SQL (une échéance passée existe), précisé ensuite par is_late.
+                "OR (%s='overdue' AND a.total>a.paid AND (a.due_date<CURRENT_DATE::text OR EXISTS("
+                "SELECT 1 FROM jsonb_array_elements(COALESCE(a.data::jsonb->'installments','[]'::jsonb)) i "
+                "WHERE i->>'due_date'<CURRENT_DATE::text)))) "
+                f"ORDER BY {FAMILY_ORDER},a.created_at DESC,a.id LIMIT 26 OFFSET %s",
                 (sender, q, client, client, status, status, status, status, (page - 1) * 25),
             ).fetchall()
-        return {"items": [dict(row) for row in rows[:25]], "has_more": len(rows) > 25, "page": page}
+        today = datetime.now(ZoneInfo("Africa/Ouagadougou")).date()
+        items = []
+        for row in rows[:25]:
+            item = dict(row)
+            data = _json(item.pop("data"))
+            item["client_display"] = display_name(row["client"], row["client_family_name"])
+            item["late"] = is_late(data, row["paid"], row["total"], row["due_date"], today)
+            if status != "overdue" or item["late"]:
+                items.append(item)
+        return {"items": items, "has_more": len(rows) > 25, "page": page}
 
     @router.get("/agreements/{identifier}")
     async def agreement(request: Request, identifier: str, page: int = Query(1, ge=1)):
@@ -184,7 +230,16 @@ def install_mobile(app):
             if not row:
                 raise HTTPException(404, "Accord introuvable")
             history = store.payment_history(sender, identifier, offset=(page - 1) * 25, limit=26)
+        today = datetime.now(ZoneInfo("Africa/Ouagadougou")).date()
+        # Échéancier avec statut calculé côté serveur : paid, late ou due, comme dans WhatsApp.
+        schedule = [
+            {**item, "due_date": item["due_date"].isoformat() if item["due_date"] else None}
+            for item in schedule_status(row, row.get("paid"), today)
+        ]
         return {**row, "client": row.get("client") or "Client non renseigné",
+                "client_display": display_name(row.get("client"), row.get("client_family_name")),
+                "schedule": schedule,
+                "late": is_late(row, row.get("paid"), row.get("total"), row.get("due_date"), today),
                 "product": row.get("product") or "Produit non renseigné",
                 "payments": history[:25], "has_more": len(history) > 25, "page": page}
 

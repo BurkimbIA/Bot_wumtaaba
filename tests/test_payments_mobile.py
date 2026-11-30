@@ -412,6 +412,6 @@ def test_agreements_list_is_alphabetical_by_family_name_and_card_shows_schedule(
     assert names == ["Awa", "Kaboré Aminata", "Moussa Sanfo"]
     card = str(payments.detail(store, OWNER, "aaaa0001", app_url="https://app.test/accord/{reference}"))
     assert "*SANFO Moussa* · Téléphones" in card
-    assert "⚠️ 07/01/2000 — 30 000 F (10 téléphones)" in card
-    assert "⏳ 30/01/2099 — 15 000 F (le reste)" in card
+    assert "⚠️ 07/01/2000 · 30 000 F · 10 téléphones" in card
+    assert "⏳ 30/01/2099 · 15 000 F · le reste" in card
     assert "📞 +22670123456" in card and "https://app.test/accord/WT-AAAA0001" in card

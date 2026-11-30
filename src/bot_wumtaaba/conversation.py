@@ -3,6 +3,8 @@
 import json
 import re
 from copy import deepcopy
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from uuid import uuid4
 
 import httpx
@@ -10,19 +12,41 @@ import httpx
 from . import payments
 from .agreement_voice import moore_spoken_summary, pieces, spoken_summary, translate_all
 from .clients import MediaError
-from .domain import Draft, buttons, chunks, display_name, menu, text
+from .domain import Draft, buttons, chunks, display_name, menu, money_line, text
 from .media import archive_audio, join_voice_parts
 from .mobile import pairing_operation
+from .client_copy import send_to_client_button
 from .voice_prompts import FIELD_PROMPTS, PROMPTS, caption, missing_field, prompt_audio, split_name_and_phone
 
 
-def normalize_phone(value: str) -> str | None:
-    """Numéro tapé ou partagé -> chiffres internationaux ; 8 chiffres = Burkina Faso (+226)."""
+def normalize_phone(value: str, sender: str = "") -> str | None:
+    """Numéro tapé ou partagé -> chiffres internationaux.
+
+    8 chiffres = Burkina Faso (+226). 0 suivi de 9 chiffres = France (+33), seulement si le
+    commerçant a lui-même un numéro français ; ailleurs ce format est ambigu.
+    """
     phone = re.sub(r"[\s().-]", "", value or "")
     if re.fullmatch(r"(?:\+|00)[1-9]\d{7,14}", phone):
         return phone[2:] if phone.startswith("00") else phone[1:]
     if re.fullmatch(r"\d{8}", phone):
         return "226" + phone
+    if re.fullmatch(r"0[1-9]\d{8}", phone) and sender.startswith("33"):
+        return "33" + phone[1:]
+    return None
+
+
+PHONE_IN_STORY = re.compile(
+    r"(?<![\d\w])((?:\+|00)\d{1,3}[ .-]?)?\d{2}(?:[ .-]?\d{2}){3,4}(?![\d])(?!\s*(?:f\b|fcfa|francs?\b|cfa))",
+    re.IGNORECASE,
+)
+
+
+def phone_in_story(body: str, sender: str = "") -> str | None:
+    """Numéro écrit dans le récit (« 70 12 34 56 ») ; un montant suivi de F/francs est ignoré."""
+    for match in PHONE_IN_STORY.finditer(body or ""):
+        number = normalize_phone(match.group(0), sender)
+        if number:
+            return number
     return None
 
 
@@ -217,7 +241,7 @@ class Conversation:
             state["language"] = language
             if language == "moore":
                 return state, await self._voice("entry"), None
-            return state, [text(self._entry_prompt(language))], None
+            return state, [text("🎙️ " + PROMPTS["entry"][0] + "\nÉcris « annuler » pour quitter.")], None
         if action.startswith("language:"):
             return state, [text("Ce choix de langue a expiré. Reprends avec Nouvel accord.")], None
         asking_client = state.get("mode") == "draft" and state.get("asking") == "client"
@@ -230,14 +254,14 @@ class Conversation:
                         continue
                     # wa_id est déjà international, sans « + ».
                     wa_id = phone.get("wa_id")
-                    number = normalize_phone("+" + wa_id if wa_id else phone.get("phone") or "")
+                    number = normalize_phone("+" + wa_id if wa_id else phone.get("phone") or "", sender)
                     if number:
                         return await self._set_client(state, message, name, number)
             return state, [text("Ce contact n’a pas de numéro utilisable. Envoie le nom et le numéro du client.")], None
         if body and asking_client and state.get("draft") is not None:
             # Réponse écrite à « qui est le client ? » : nom et numéro lus sans modèle.
             name, raw_phone = split_name_and_phone(body)
-            number = normalize_phone(raw_phone) if raw_phone else None
+            number = normalize_phone(raw_phone, sender) if raw_phone else None
             if raw_phone and not number:
                 return (
                     state,
@@ -252,7 +276,7 @@ class Conversation:
                 )
             return await self._set_client(state, message, name, number, prefer_name=True)
         if body and state.get("confirmation") and state.get("draft") is not None:
-            number = normalize_phone(body)
+            number = normalize_phone(body, sender)
             if number:
                 return await self._set_client(state, message, None, number)
         if action.startswith("skip:"):
@@ -261,7 +285,7 @@ class Conversation:
                 return state, [text("Cette question a expiré. Réponds à la dernière question reçue.")], None
             state["skipped"] = sorted({*state.get("skipped", []), field})
             draft = Draft.model_validate(state.get("draft", {}))
-            return await self._moore_next(draft, state, [], message)
+            return await self._next(draft, state, [], message)
         if action.startswith("read:"):
             return await self._read_summary(sender, message, state, action)
         if action == "help" or command == "aide":
@@ -335,7 +359,6 @@ class Conversation:
                     },
                 }
             ]
-            replies.append(menu())
             return state, replies, None
         if action.startswith("confirm:"):
             token = action.partition(":")[2]
@@ -349,7 +372,17 @@ class Conversation:
                 **draft.model_dump(mode="json"),
                 "language": state.get("language", "french"),
             }
-            saved = (await self._voice("saved"))[:1] if state.get("language") == "moore" else []
+            reference = "WT-" + token[:8].upper()
+            if state.get("mode") == "draft":
+                # Une ligne (+ vocal en mooré) ; la consigne ACCEPTER seulement si des rappels sont possibles.
+                line = f"✅ Accord enregistré · {reference}"
+                if draft.client_phone and draft.due_date and draft.balance:
+                    line += f"\nPour les rappels, le client envoie : ACCEPTER {reference}"
+                voice = (await self._voice("saved", state))[:1] if state.get("language") == "moore" else []
+                today = datetime.now(ZoneInfo("Africa/Ouagadougou")).date()
+                share = send_to_client_button(agreement, reference, today)
+                return {}, voice + [text(line)] + ([share] if share else []) + [menu()], agreement
+            saved = []
             return (
                 {},
                 saved
@@ -445,7 +478,8 @@ class Conversation:
                 )
             state.pop("pending_audio", None)
             # En mooré, la transcription et la traduction restent internes (archivées, non affichées).
-            prefix = [] if language == "moore" else chunks(
+            # Dans un brouillon, la transcription reste interne (archivée, non affichée).
+            prefix = [] if state.get("mode") == "draft" else chunks(
                 (
                     "🎙️ *Transcription mooré — BurkimbIA*\n"
                     if language == "moore"
@@ -481,8 +515,8 @@ class Conversation:
                         ],
                         None,
                     )
-                return await self._extract(french, state, prefix, message)
-            return await self._extract(transcript, state, prefix)
+                return await self._extract(french, state, prefix, message, sender)
+            return await self._extract(transcript, state, prefix, message, sender)
         if body and state.get("mode") == "draft":
             state.pop("pending_audio", None)
             state.pop("confirmation", None)
@@ -501,8 +535,8 @@ class Conversation:
                         ],
                         None,
                     )
-                return await self._extract(french, state, [], message)
-            return await self._extract(body, state, [])
+                return await self._extract(french, state, [], message, sender)
+            return await self._extract(body, state, [], message, sender)
         if action:
             return (
                 state,
@@ -511,7 +545,7 @@ class Conversation:
             )
         return state, [menu("Choisis une action, ou envoie un vocal à transcrire.")], None
 
-    async def _extract(self, body, state, replies, message=None):
+    async def _extract(self, body, state, replies, message=None, sender=""):
         # Toute correction invalide le bouton du résumé précédent.
         state.pop("confirmation", None)
         asking = state.pop("asking", None)
@@ -537,50 +571,18 @@ class Conversation:
                 ],
                 None,
             )
+        if not draft.client_phone:
+            # Gemini n’invente pas d’indicatif : le code reconnaît un numéro local écrit dans le récit.
+            number = phone_in_story(body, sender)
+            if number:
+                draft = Draft.model_validate({**draft.model_dump(mode="json"), "client_phone": number})
         state["draft"] = draft.model_dump(mode="json")
-        if state.get("language") == "moore":
-            return await self._moore_next(draft, state, replies, message or {})
-        question = draft.question()
-        if question:
-            return state, replies + [text(question)], None
-        return self._review(draft, state, replies)
+        return await self._next(draft, state, replies, message or {})
 
-    def _review(self, draft, state, replies):
-        token = uuid4().hex
-        state["confirmation"] = token
-        summary = draft.summary()
-        prompt = (
-            "Quel est le numéro du client, avec l’indicatif pays ? "
-            "Envoie-le par message, ou valide sans numéro."
-            if not draft.client_phone
-            else "Corrige par message si besoin, puis confirme."
-        )
-        if len(summary + "\n\n" + prompt) > 1024:
-            replies = replies + [text(summary)]
-            summary = ""
-        return (
-            state,
-            replies
-            + [
-                buttons(
-                    (summary + "\n\n" if summary else "") + prompt,
-                    [
-                        (f"confirm:{token}", "Enregistrer" if draft.client_phone else "Valider sans numéro"),
-                        ("new", "Recommencer"),
-                        (
-                            f"read:{token}",
-                            "Écouter en mooré"
-                            if state.get("language") == "moore"
-                            else "Écouter en français",
-                        ),
-                    ],
-                )
-            ],
-            None,
-        )
-
-    async def _voice(self, key):
-        """Consigne enregistrée + légende courte ; la légende seule si l’envoi audio échoue."""
+    async def _voice(self, key, state=None):
+        """Mooré : consigne enregistrée + légende courte. Français : la phrase en texte."""
+        if state is not None and state.get("language") != "moore":
+            return [text(PROMPTS[key][0])]
         try:
             return [await prompt_audio(self.whatsapp, key), text(caption(key))]
         except (MediaError, ValueError, OSError, httpx.HTTPError):
@@ -598,21 +600,22 @@ class Conversation:
         state["draft"] = draft.model_dump(mode="json")
         state.pop("asking", None)
         state["skipped"] = sorted({*state.get("skipped", []), "client"})
-        if state.get("language") == "moore":
-            return await self._moore_next(draft, state, [], message)
-        return self._review(draft, state, [])
+        return await self._next(draft, state, [], message)
 
-    async def _moore_next(self, draft, state, replies, message):
-        """Parcours mooré : une relance vocale par élément manquant, puis le résumé lu."""
+    async def _next(self, draft, state, replies, message):
+        """Même parcours dans les deux langues : une seule question client, puis le résumé court.
+
+        En mooré, consignes vocales préenregistrées ; en français, les mêmes phrases en texte.
+        """
         state.pop("confirmation", None)
         state.pop("asking", None)
         if draft.question():
             exceeds = draft.paid is not None and draft.total is not None and draft.paid > draft.total
-            return state, replies + await self._voice("paid_exceeds" if exceeds else "retry"), None
+            return state, replies + await self._voice("paid_exceeds" if exceeds else "retry", state), None
         field = missing_field(draft, state.get("skipped", []))
         if field:
             state["asking"] = field
-            voice = await self._voice(FIELD_PROMPTS[field])
+            voice = await self._voice(FIELD_PROMPTS[field], state)
             return (
                 state,
                 replies
@@ -622,28 +625,28 @@ class Conversation:
             )
         token = uuid4().hex
         state["confirmation"] = token
-        # Pas de synthèse vocale pour l’instant : consigne préenregistrée + résumé court écrit.
-        voice = await self._voice("review")
-        return (
-            state,
-            replies
-            + voice[:-1]
-            + [
-                buttons(
-                    self._short_summary(draft)[:1024],
-                    [(f"confirm:{token}", "✅ Enregistrer"), ("new", "🔁 Recommencer")],
-                )
-            ],
-            None,
-        )
+        summary = self._short_summary(draft)
+        if state.get("language") == "moore":
+            # Pas de synthèse vocale mooré pour l’instant : consigne préenregistrée + résumé écrit.
+            intro = (await self._voice("review", state))[:-1]
+            options = [(f"confirm:{token}", "✅ Enregistrer"), ("new", "🔁 Recommencer")]
+        else:
+            intro = []
+            summary += "\n\nCorrige par message si besoin."
+            # Lecture française (Gemini) seulement à la demande.
+            options = [(f"confirm:{token}", "✅ Enregistrer"), ("new", "🔁 Recommencer"),
+                       (f"read:{token}", "🔊 Écouter")]
+        return state, replies + intro + [buttons(summary[:1024], options)], None
 
     @staticmethod
     def _short_summary(draft):
-        def money(value):
-            return f"{value:,}".replace(",", " ") + " F" if value is not None else "?"
-
+        """Résumé à vérifier : ce qui a été compris, sans afficher les champs inconnus."""
         lines = [" · ".join(v for v in (draft.client, draft.product) if v) or "Accord"]
-        lines.append(f"💰 {money(draft.total)} · payé {money(draft.paid)} · reste {money(draft.balance)}")
+        if draft.key_points:
+            lines.append("📝 " + draft.key_points)
+        amounts = money_line(draft.total, draft.paid, draft.balance)
+        if amounts:
+            lines.append(amounts)
         if draft.installments:
             lines.append("📅 Échéances")
             lines.extend(draft.schedule_lines())
@@ -685,15 +688,6 @@ class Conversation:
         return buttons(
             "*Nouvel accord*\nDans quelle langue souhaites-tu décrire ta vente ?",
             [(f"language:french:{token}", "Français"), (f"language:moore:{token}", "Mooré")],
-        )
-
-    @staticmethod
-    def _entry_prompt(language):
-        return (
-            "*Langue choisie : " + ("mooré" if language == "moore" else "français") + "*\n"
-            "Envoie un vocal ou un message avec les détails de ton accord, "
-            "par exemple le produit, le montant ou la date prévue.\n"
-            "Écris « annuler » pour quitter."
         )
 
     async def _read_summary(self, sender, message, state, action):

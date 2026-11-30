@@ -20,7 +20,8 @@ def setup(make_store, media):
     store = make_store()
     wa, ai = AsyncMock(), AsyncMock()
     ai.extract.return_value = Draft(
-        client="Awa", product="Riz", total=30000, paid=10000, due_date="2026-12-20"
+        client="Awa", product="Riz", total=30000, paid=10000, due_date="2026-12-20",
+        client_phone="22670123456",
     )
     ai.transcribe.return_value = "Awa achète du riz."
     wa.audio.return_value = (b"audio", "audio.ogg", "audio/ogg")
@@ -56,28 +57,29 @@ async def test_audio_is_transcribed_directly_without_saving(setup):
     ai.extract.assert_not_called()
 
 
-async def test_audio_in_draft_returns_transcription_and_unconfirmed_summary(setup):
+async def test_french_audio_in_draft_keeps_transcription_internal(setup):
     bot, _, wa, _ai = setup
     state = {"mode": "draft", "draft": {}}
     state, replies, agreement = await bot.handle("alice", {"type": "audio", "audio": {"id": "456"}}, state)
     wa.audio.assert_awaited_once_with("456")
     assert state["confirmation"] and agreement is None
-    assert "Transcription" in str(replies) and "Accord à vérifier" in str(replies)
+    assert "Transcription" not in str(replies) and "✅ Enregistrer" in str(replies)
+    assert "🔊 Écouter" in str(replies)
 
 
-async def test_available_information_is_summarized_and_requires_confirmation(setup):
+async def test_french_asks_client_once_then_short_summary(setup):
     bot, _, _, ai = setup
     ai.extract.return_value = Draft(client="Awa")
-    state, replies, agreement = await bot.handle("alice", msg("Awa"), {"mode": "draft"})
-    assert state.get("confirmation") and agreement is None
-    assert "Non renseigné" in str(replies)
-    assert "Valider sans numéro" in str(replies)
-    assert "numéro du client" in str(replies)
-    assert "Choisir le client" not in str(replies)
+    state, replies, agreement = await bot.handle("alice", msg("Awa"), {"mode": "draft", "language": "french"})
+    # Même question unique qu’en mooré, en texte : nom et numéro, ou contact.
+    assert state["asking"] == "client" and "Qui est le client" in str(replies)
+    assert not any(r["type"] == "audio" for r in replies)
+    state, replies, _ = await bot.handle("alice", button("skip:client"), state)
+    body = replies[-1]["interactive"]["body"]["text"]
+    assert state["confirmation"] and "Non renseigné" not in body and "?" not in body.split("\n\n")[0]
     state, replies, agreement = await bot.handle("alice", button("confirm:" + state["confirmation"]), state)
     assert agreement["client"] == "Awa" and agreement["total"] is None
-    assert agreement["paid"] is None and agreement["due_date"] is None
-    assert state == {} and "Aucun rappel programmé" in str(replies)
+    assert state == {} and "✅ Accord enregistré" in str(replies) and "Aucun rappel" not in str(replies)
 
 
 async def test_store_atomic_and_owner_scoped(setup):
@@ -135,46 +137,35 @@ def test_inbox_retry_blocks_same_sender_but_not_others(setup):
     assert store.claim_inbox() is None
 
 
-async def test_key_points_prompt_for_phone_and_allow_confirmation_without_it():
+async def test_key_points_then_client_question_and_confirmation_without_phone():
     ai = AsyncMock()
     ai.extract.return_value = Draft(key_points="Livraison à préciser avec Salif.")
     bot = Conversation(Settings(public_access=True), AsyncMock(), ai, AsyncMock())
-    state, replies, agreement = await bot._extract("message incomplet", {}, [])
-    assert agreement is None
-    assert "numéro du client" in str(replies)
-    assert "Valider sans numéro" in str(replies)
+    state, replies, agreement = await bot._extract("message incomplet", {"mode": "draft"}, [])
+    assert agreement is None and "Qui est le client" in str(replies)
+    state, _, _ = await bot.handle("alice", button("skip:client"), state)
     state, _, agreement = await bot.handle("alice", button("confirm:" + state["confirmation"]), state)
     assert agreement["key_points"] == "Livraison à préciser avec Salif."
-    assert agreement["client_phone"] is None
-    assert agreement["total"] is None
+    assert agreement["client_phone"] is None and agreement["total"] is None
     assert state == {}
 
 
-async def test_phone_followup_keeps_key_points_and_replaces_confirmation():
+async def test_phone_answer_keeps_key_points_without_new_extraction():
     ai = AsyncMock()
     ai.extract.return_value = Draft(key_points="Livraison à préciser avec Salif.")
     bot = Conversation(Settings(public_access=True), AsyncMock(), ai, AsyncMock())
-    state, _, _ = await bot._extract("message incomplet", {}, [])
-    old_token = state["confirmation"]
-    state, replies, _ = await bot.handle("alice", msg("+226 70 12 34 56"), state)
-    assert state["confirmation"] != old_token
-    assert "Quel est le numéro" not in str(replies)
-    assert "Enregistrer" in str(replies)
-    assert "Associer ce numéro" not in str(replies)
-    assert "Choisir le client" not in str(replies)
+    state, _, _ = await bot._extract("message incomplet", {"mode": "draft"}, [])
+    state, replies, _ = await bot.handle("alice", msg("Salif +226 70 12 34 56"), state)
+    assert state["confirmation"] and "Enregistrer" in str(replies)
     ai.extract.assert_awaited_once()
     _, _, agreement = await bot.handle("alice", button("confirm:" + state["confirmation"]), state)
-    assert agreement["client_phone"] == "22670123456"
+    assert agreement["client_phone"] == "22670123456" and agreement["client"] == "Salif"
     assert agreement["key_points"] == "Livraison à préciser avec Salif."
 
 
-def test_long_summary_does_not_truncate_phone_request():
+async def test_long_summary_fits_whatsapp_button_body():
     bot = Conversation(Settings(public_access=True), AsyncMock(), AsyncMock(), AsyncMock())
-    draft = Draft(key_points="a" * 500, client="b" * 100, product="c" * 200,
+    draft = Draft(key_points="a" * 500, client="b" * 100, product="c" * 200, client_phone="22670123456",
                   total=1000000000, paid=1000000000, due_date="2026-12-20")
-    _, replies, saved = bot._review(draft, {}, [])
-    assert saved is None
-    assert replies[0]["text"]["body"] == draft.summary()
-    prompt = replies[1]["interactive"]["body"]["text"]
-    assert "indicatif pays" in prompt and "valide sans numéro" in prompt
-    assert len(prompt) <= 1024
+    _, replies, saved = await bot._next(draft, {"mode": "draft"}, [], {})
+    assert saved is None and len(replies[-1]["interactive"]["body"]["text"]) <= 1024

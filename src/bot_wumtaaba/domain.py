@@ -37,6 +37,8 @@ class Draft(BaseModel):
     product: str | None = Field(default=None, max_length=200)
     total: StrictInt | None = Field(default=None, ge=1, le=1_000_000_000)
     paid: StrictInt | None = Field(default=None, ge=0, le=1_000_000_000)
+    # Reste annoncé par le commerçant (« il reste 15 000 ») quand prix ou payé ne sont pas connus.
+    remaining: StrictInt | None = Field(default=None, ge=0, le=1_000_000_000)
     due_date: date | None = None
     installments: list[Installment] = Field(default_factory=list, max_length=24)
 
@@ -47,6 +49,11 @@ class Draft(BaseModel):
         missing = [item for item in items if item.amount is None]
         if self.total is not None and len(missing) == 1:
             remainder = self.total - (self.paid or 0) - sum(i.amount for i in items if i.amount is not None)
+        elif self.total is None and self.remaining is not None and len(missing) == 1:
+            remainder = self.remaining - sum(i.amount for i in items if i.amount is not None)
+        else:
+            remainder = 0
+        if missing and len(missing) == 1:
             if remainder > 0:
                 missing[0].amount = remainder
         dates = [item.due_date for item in items if item.due_date]
@@ -56,15 +63,15 @@ class Draft(BaseModel):
         return self
 
     def schedule_lines(self) -> list[str]:
-        def money(n):
-            return f"{n:,}".replace(",", " ") + " F" if n is not None else "montant ?"
+        """Une ligne par échéance ; ce qui est inconnu est omis plutôt qu’affiché « ? »."""
+        def line(item):
+            parts = [item.due_date.strftime("%d/%m/%Y") if item.due_date else None,
+                     f"{item.amount:,}".replace(",", " ") + " F" if item.amount is not None else None,
+                     item.label]
+            return "• " + " · ".join(p for p in parts if p)
 
         return [
-            "• "
-            + (item.due_date.strftime("%d/%m/%Y") if item.due_date else "date ?")
-            + " — "
-            + money(item.amount)
-            + (f" ({item.label})" if item.label else "")
+            line(item)
             for item in self.installments
         ]
 
@@ -95,8 +102,9 @@ class Draft(BaseModel):
 
     @property
     def balance(self) -> int | None:
+        """Calculé par le code si prix et payé sont connus ; sinon le reste annoncé."""
         if self.total is None or self.paid is None:
-            return None
+            return self.remaining
         return self.total - self.paid
 
     def summary(self) -> str:
@@ -134,6 +142,18 @@ def display_name(client: str | None, family: str | None) -> str:
 
 def sort_key(client: str | None, family: str | None) -> str:
     return (family or client or "\uffff").strip().casefold()
+
+
+def money_line(total, paid, balance) -> str | None:
+    """« 💰 Prix … · payé … · reste … » avec les seuls montants connus ; None si aucun."""
+    def fmt(n):
+        return f"{n:,}".replace(",", " ") + " F"
+
+    parts = [f"Prix {fmt(total)}" if total is not None else None,
+             f"payé {fmt(paid)}" if paid is not None else None,
+             f"*reste {fmt(balance)}*" if balance is not None else None]
+    parts = [p for p in parts if p]
+    return "💰 " + " · ".join(parts) if parts else None
 
 
 def schedule_status(data: dict, paid: int | None, today: date) -> list[dict]:

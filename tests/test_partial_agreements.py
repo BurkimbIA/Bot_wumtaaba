@@ -73,7 +73,10 @@ def test_unknown_balance_cannot_accept_payment_or_settlement(store):
     assert store.payment_history(OWNER, IDENTIFIER) == []
     assert store.get_agreement(OWNER, IDENTIFIER)["paid"] is None
     detail = payments.detail(store, OWNER, IDENTIFIER)
-    assert "reste ?" in str(detail) and "Client non renseigné" in str(detail)
+    # Montants inconnus omis, pas affichés « ? ».
+    card = detail[0]["text"]["body"]
+    assert "Prix 50 000 F" in card and "reste" not in card and "?" not in card
+    assert "Client non renseigné" in str(detail)
     assert "Ajouter paiement" not in str(detail)
 
 
@@ -139,3 +142,34 @@ def test_mobile_partial_known_price_does_not_become_known_balance(api):
     assert summary["total"] == 50000 and summary["balance"] == 0 and summary["incomplete"] == 1
     customers = client.get("/mobile/v1/clients", headers=headers).json()["items"]
     assert customers[0]["name"] == "Client non renseigné" and customers[0]["balance"] is None
+
+
+def test_mobile_detail_exposes_schedule_with_statuses_and_family_order(api):
+    client, store, headers = api
+    save_partial(
+        store, client="Moussa Sanfo", client_family_name="Sanfo", total=60000, paid=15000,
+        installments=[
+            {"due_date": "2000-01-07", "amount": 30000, "label": "10 téléphones"},
+            {"due_date": "2099-01-30", "amount": 15000, "label": "le reste"},
+        ],
+        due_date="2099-01-30",
+    )
+    value = client.get("/mobile/v1/agreements/" + IDENTIFIER, headers=headers).json()
+    assert value["client_display"] == "SANFO Moussa"
+    assert [(i["due_date"], i["amount"], i["status"]) for i in value["schedule"]] == [
+        ("2000-01-07", 30000, "late"), ("2099-01-30", 15000, "due")]
+    rows = client.get("/mobile/v1/agreements", headers=headers).json()["items"]
+    assert rows[0]["client_display"] == "SANFO Moussa"
+
+
+def test_mobile_late_installment_marks_agreement_overdue(api):
+    client, store, headers = api
+    save_partial(
+        store, client="Moussa", total=60000, paid=15000, due_date="2099-01-30",
+        installments=[{"due_date": "2000-01-07", "amount": 30000, "label": "a"},
+                      {"due_date": "2099-01-30", "amount": 15000, "label": "b"}],
+    )
+    assert client.get("/mobile/v1/agreements/" + IDENTIFIER, headers=headers).json()["late"] is True
+    rows = client.get("/mobile/v1/agreements?status=overdue", headers=headers).json()["items"]
+    assert [r["late"] for r in rows] == [True]
+    assert client.get("/mobile/v1/summary", headers=headers).json()["overdue"] == 1

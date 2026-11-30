@@ -12,7 +12,8 @@ from bot_wumtaaba.dev_simulator import bot_modules, _install_engine as install
 from bot_wumtaaba import dev_simulator as conversation_lab
 
 
-COMPLETE = dict(client="Awa", product="Robe", total=20000, paid=5000, due_date="2099-01-10")
+COMPLETE = dict(client="Awa", client_phone="22670123456", product="Robe", total=20000, paid=5000,
+                due_date="2099-01-10")
 
 
 class Models:

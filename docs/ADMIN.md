@@ -11,6 +11,12 @@ Quatre vues :
 
 Les données métier restent en lecture seule : ni envoi manuel, ni modification d’accord, ni suppression. Depuis la version 0.5, l’onglet **Modèles IA** permet aussi de changer le fournisseur des modèles BurkimbIA entre Mac local et Cloud. Le Mac doit être en ligne pour le sélectionner ; le choix est conservé après redémarrage. Voir [le connecteur et ses limites](BURKIMBIA.md#choisir-les-modèles-mac-ou-cloud). Les listes sont paginées par 25 éléments ; les heures sont affichées au Burkina Faso. Le bouton Actualiser recharge les données.
 
+## Choisir le modèle des vocaux WhatsApp en mooré
+
+Depuis l’accueil du bot, ouvrir le back-office puis **Modèles IA**. Choisir le modèle de transcription et celui de traduction mooré → français, puis enregistrer. Le bot applique les choix enregistrés aux prochains appels. Neon Low et Carbon Low utilisent Antigravity sur le Mac connecté. La configuration est conservée après un redémarrage de Fly.
+
+Pour comparer des modèles sur un vocal avant de modifier le bot, utiliser les sélecteurs du simulateur. Leur effet se limite à cet essai.
+
 ## Accès privé
 
 `ADMIN_PASSWORD` est un code aléatoire d’au moins 24 caractères, conservé dans les secrets Fly.io et le fichier local `.env` ignoré par Git. Sans cette configuration, les connexions sont désactivées. Le fichier local `.admin-access.txt`, également ignoré, permet au propriétaire de retrouver son accès ; ne jamais le publier.

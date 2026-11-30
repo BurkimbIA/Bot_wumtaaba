@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+- Parcours mooré : plus de vocal d’accueil après le choix de la langue, une courte consigne écrite suffit. La consigne « nom et numéro du client » est enregistrée par une voix humaine en mooré.
+
 ### Added
 - Le parcours WhatsApp accepte le nom et le numéro en une étape, affiche les accords par nom de famille et détaille les échéances et leurs rappels. Le parcours mooré utilise des consignes audio préenregistrées.
 - Choix persistant de Carbon Low ou Neon Low pour la transcription et la traduction du bot WhatsApp en mooré depuis le back-office. Carbon Low est aussi disponible dans le simulateur.

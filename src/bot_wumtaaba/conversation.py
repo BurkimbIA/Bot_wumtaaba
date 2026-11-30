@@ -240,7 +240,8 @@ class Conversation:
             state.pop("language_choice")
             state["language"] = language
             if language == "moore":
-                return state, await self._voice("entry"), None
+                # Pas de vocal d’accueil : l’utilisateur enregistre directement son récit.
+                return state, [text(caption("entry"))], None
             return state, [text("🎙️ " + PROMPTS["entry"][0] + "\nÉcris « annuler » pour quitter.")], None
         if action.startswith("language:"):
             return state, [text("Ce choix de langue a expiré. Reprends avec Nouvel accord.")], None

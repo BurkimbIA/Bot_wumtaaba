@@ -66,15 +66,23 @@ def normalize_agreement(db, identifier, sender, data, created_at, now):
     )
     if paid:
         return
-    for days in (1, 0):
-        when = (due - timedelta(days=days)).timestamp()
-        if when <= now:
+    # Un rappel la veille et le jour de chaque échéance ; sans plan, de la date unique.
+    dates = sorted({item.get("due_date") for item in data.get("installments") or []
+                    if isinstance(item, dict) and item.get("due_date")}) or [data["due_date"]]
+    for day in dates:
+        try:
+            moment = datetime.strptime(day, "%Y-%m-%d").replace(hour=9, tzinfo=ZoneInfo("Africa/Ouagadougou"))
+        except (TypeError, ValueError):
             continue
-        for recipient, role, status in [(sender, "merchant", "pending_consent"), (phone, "customer", "pending_consent")]:
-            if not recipient:
+        for days in (1, 0):
+            when = (moment - timedelta(days=days)).timestamp()
+            if when <= now:
                 continue
-            enabled = db.execute("SELECT reminders_enabled FROM contacts WHERE id=%s", (recipient,)).fetchone()[0]
-            db.execute(
-                "INSERT INTO reminders(event_id,recipient,role,scheduled_at,status) VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-                (identifier, recipient, role, when, status if enabled else "stopped"),
-            )
+            for recipient, role, status in [(sender, "merchant", "pending_consent"), (phone, "customer", "pending_consent")]:
+                if not recipient:
+                    continue
+                enabled = db.execute("SELECT reminders_enabled FROM contacts WHERE id=%s", (recipient,)).fetchone()[0]
+                db.execute(
+                    "INSERT INTO reminders(event_id,recipient,role,scheduled_at,status) VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                    (identifier, recipient, role, when, status if enabled else "stopped"),
+                )

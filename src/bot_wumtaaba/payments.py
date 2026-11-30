@@ -4,7 +4,9 @@ import re
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from .domain import buttons, text
+from zoneinfo import ZoneInfo
+
+from .domain import buttons, display_name, schedule_status, text
 
 
 def money(amount):
@@ -18,37 +20,74 @@ def reference(value):
     return "WT-" + match[1].upper() if match else value.strip()
 
 
-def detail(store, sender, ref, page=0):
+def detail(store, sender, ref, page=0, app_url=""):
+    """Fiche d’un accord : montants, échéancier avec statuts, contact, lien vers l’app."""
     row = store.get_agreement(sender, reference(ref))
     if not row:
         return [text("Aucun accord correspondant dans ton carnet.")]
-    payments = store.payment_history(sender, row["id"], offset=page * 5, limit=6)
-    lines = [
-        f"*{row['reference']} · {row.get('client') or 'Client non renseigné'}*",
-        row.get("product") or "Produit non renseigné",
-        f"Prix : {money(row['total'])}",
-        f"Payé : {money(row['paid'])}",
-        f"*Reste : {money(row['balance'])}*",
-        f"Échéance : {row.get('due_date') or 'Non renseignée'}",
-        "\n*Historique des versements*",
+    today = datetime.now(ZoneInfo("Africa/Ouagadougou")).date()
+    name = display_name(row.get("client"), row.get("client_family_name"))
+    lines = [f"*{name}*" + (f" · {row['product']}" if row.get("product") else "")]
+    lines.append(f"💰 Prix {short(row['total'])} · payé {short(row['paid'])} · *reste {short(row['balance'])}*")
+    schedule = schedule_status(row, row.get("paid"), today)
+    if schedule:
+        lines.append("\n📅 *Échéances*")
+        icons = {"paid": "✅", "late": "⚠️", "due": "⏳"}
+        for item in schedule:
+            when = item["due_date"].strftime("%d/%m/%Y") if item["due_date"] else "date ?"
+            line = f"{icons[item['status']]} {when} — {short(item['amount'])}"
+            if item["label"]:
+                line += f" ({item['label']})"
+            if item["status"] != "paid" and item["covered"]:
+                line += f" · {short(item['covered'])} déjà versés"
+            lines.append(line)
+    elif row.get("due_date"):
+        lines.append(f"\n📅 Date prévue : {_date(row['due_date'])}")
+    footer = []
+    if row.get("client_phone"):
+        footer.append("📞 +" + row["client_phone"])
+    footer.append(f"Réf. {row['reference']}")
+    if app_url:
+        footer.append("🔗 Plus de détails : " + app_url.replace("{reference}", row["reference"]))
+    lines.append("\n" + "\n".join(footer))
+    if page:
+        return history(store, sender, row, page - 1)
+    return [
+        text("\n".join(lines)),
+        buttons("Que souhaites-tu faire ?", [(f"history:{row['id']}:1", "Versements"), ("list:0", "Mes accords")]),
     ]
+
+
+def history(store, sender, row, page=0):
+    payments = store.payment_history(sender, row["id"], offset=page * 5, limit=6)
+    lines = [f"*Versements · {display_name(row.get('client'), row.get('client_family_name'))}*"]
     for payment in payments[:5]:
-        stamp = datetime.fromtimestamp(payment["created_at"], UTC).strftime("%d/%m/%Y %H:%M")
+        stamp = datetime.fromtimestamp(payment["created_at"], UTC).strftime("%d/%m/%Y")
         label = {
             "initial": "Avance",
             "legacy_settlement": "Règlement historique déclaré",
             "settlement": "Règlement déclaré",
         }.get(payment["kind"], "Paiement")
-        lines.append(f"{stamp} UTC · {label} : {money(payment['amount'])}")
+        lines.append(f"{stamp} · {label} : {money(payment['amount'])}")
     if not payments:
         lines.append("Aucun versement sur cette page.")
     lines.append("\nVersements déclarés par le commerçant, sans vérification bancaire.")
-    choices = [(f"payment:{row['id']}", "Ajouter paiement")] if row["balance"] else []
+    choices = []
     if len(payments) > 5:
-        choices.append((f"history:{row['id']}:{page + 1}", "Suite historique"))
-    choices.append(("list:0", "Mes accords"))
-    # Detail is bounded to five rows and stays under WhatsApp's button-body limit.
+        choices.append((f"history:{row['id']}:{page + 2}", "Suite"))
+    choices += [(f"detail:{row['id']}", "Retour à l’accord"), ("list:0", "Mes accords")]
     return [text("\n".join(lines)), buttons("Que souhaites-tu faire ?", choices)]
+
+
+def short(amount):
+    return f"{amount:,}".replace(",", " ") + " F" if amount is not None else "?"
+
+
+def _date(value):
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").strftime("%d/%m/%Y")
+    except (TypeError, ValueError):
+        return str(value)
 
 
 def prepare(store, sender, state, body):
@@ -167,7 +206,7 @@ def start(row):
     )
 
 
-def handle(store, sender, state, command, action):
+def handle(store, sender, state, command, action, app_url=""):
     if action == "payment" or command in {"3", "paiement", "ajouter un paiement"}:
         return (
             {"mode": "payment_select"},
@@ -216,8 +255,8 @@ def handle(store, sender, state, command, action):
             page = max(0, int(parts[2])) if parts[0] == "history" else 0
         except (ValueError, IndexError):
             page = 0
-        return state, detail(store, sender, parts[1], page), None
-    match = re.fullmatch(r"(?:historique|detail|détail)\s+(\S+)", command)
+        return state, detail(store, sender, parts[1], page, app_url), None
+    match = re.fullmatch(r"(historique|detail|détail)\s+(\S+)", command)
     if match:
-        return state, detail(store, sender, match[1]), None
+        return state, detail(store, sender, match[2], 1 if match[1] == "historique" else 0, app_url), None
     return None

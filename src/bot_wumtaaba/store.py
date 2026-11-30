@@ -163,7 +163,9 @@ class Store:
         with self.lock:
             rows = self.db.execute(
                 "SELECT id,data,created_at FROM agreements WHERE sender=%s "
-                "ORDER BY created_at DESC,id DESC LIMIT %s OFFSET %s",
+                # Ordre alphabétique du nom de famille, à défaut du nom donné.
+                "ORDER BY lower(COALESCE(NULLIF(data::jsonb->>'client_family_name',''),"
+                "NULLIF(client_name,''),'\uffff')),created_at DESC,id DESC LIMIT %s OFFSET %s",
                 (sender, limit, offset),
             )
             return [
@@ -562,15 +564,20 @@ class Store:
             self.db.execute("UPDATE reminders SET status='cancelled' WHERE event_id=%s AND status IN('pending','pending_consent','blocked_template','queued','stopped')", (row["id"],))
         # Refresh unsent reminder content in the same transaction as the balance.
         for reminder in self.db.execute(
-            "SELECT r.id,r.outbox_id,o.content FROM reminders r JOIN outbox o ON o.id=r.outbox_id "
+            "SELECT r.id,r.outbox_id,r.scheduled_at,o.content FROM reminders r JOIN outbox o ON o.id=r.outbox_id "
             "WHERE r.event_id=%s AND r.status='queued' AND o.status='pending'", (row["id"],)).fetchall():
+            from .reminders import target
+
             payload = json.loads(reminder["content"])
-            balance = row["total"] - paid
+            balance, due = target({**row, "agreement_data": json.dumps(data),
+                                   "scheduled_at": reminder["scheduled_at"]}, paid)
             if payload.get("type") == "text":
-                payload["text"]["body"] = (f"Rappel pour l’accord {row['reference']} : solde {balance} F CFA, "
-                    f"échéance {row['due_date']}. Envoyez STOP pour arrêter les rappels.")
+                payload["text"]["body"] = (f"Rappel pour l’accord {row['reference']} : {balance} F CFA à payer, "
+                    f"échéance {due}. Envoyez STOP pour arrêter les rappels.")
             elif payload.get("type") == "template":
-                payload["template"]["components"][0]["parameters"][1]["text"] = str(balance)
+                parameters = payload["template"]["components"][0]["parameters"]
+                parameters[1]["text"] = str(balance)
+                parameters[2]["text"] = due
             self.db.execute("UPDATE outbox SET content=%s WHERE id=%s", (json.dumps(payload), reminder["outbox_id"]))
             self.db.execute("UPDATE reminders SET payload=%s WHERE id=%s", (json.dumps(payload), reminder["id"]))
             self.db.execute("UPDATE messages SET payload=%s,text=%s WHERE outbox_id=%s",

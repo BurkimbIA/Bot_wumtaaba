@@ -1,0 +1,215 @@
+{
+  "version": "7.1",
+  "routing_model": {
+    "AGREEMENTS": [
+      "DETAIL"
+    ],
+    "DETAIL": []
+  },
+  "screens": [
+    {
+      "id": "AGREEMENTS",
+      "title": "Mes accords",
+      "data": {
+        "agreements": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "main-content": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "metadata": {
+                    "type": "string"
+                  }
+                }
+              },
+              "on-click-action": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "next": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "payload": {
+                    "type": "object",
+                    "properties": {
+                      "client": {
+                        "type": "string"
+                      },
+                      "product": {
+                        "type": "string"
+                      },
+                      "reference": {
+                        "type": "string"
+                      },
+                      "total": {
+                        "type": "string"
+                      },
+                      "paid": {
+                        "type": "string"
+                      },
+                      "balance": {
+                        "type": "string"
+                      },
+                      "due_date": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "__example__": [
+            {
+              "id": "accord_1",
+              "main-content": {
+                "title": "Awa (exemple)",
+                "description": "Deux sacs de riz",
+                "metadata": "Reste • 35 000 F CFA"
+              },
+              "on-click-action": {
+                "name": "navigate",
+                "next": {
+                  "type": "screen",
+                  "name": "DETAIL"
+                },
+                "payload": {
+                  "client": "Awa (exemple)",
+                  "product": "Deux sacs de riz",
+                  "reference": "WT-A1B2C3D4",
+                  "total": "50 000 F CFA",
+                  "paid": "15 000 F CFA",
+                  "balance": "35 000 F CFA",
+                  "due_date": "Non renseignée"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "NavigationList",
+            "name": "accords",
+            "list-items": "${data.agreements}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "DETAIL",
+      "title": "Détail de l’accord",
+      "terminal": true,
+      "data": {
+        "client": {
+          "type": "string",
+          "__example__": "Awa (exemple)"
+        },
+        "product": {
+          "type": "string",
+          "__example__": "Deux sacs de riz"
+        },
+        "reference": {
+          "type": "string",
+          "__example__": "WT-A1B2C3D4"
+        },
+        "total": {
+          "type": "string",
+          "__example__": "50 000 F CFA"
+        },
+        "paid": {
+          "type": "string",
+          "__example__": "15 000 F CFA"
+        },
+        "balance": {
+          "type": "string",
+          "__example__": "35 000 F CFA"
+        },
+        "due_date": {
+          "type": "string",
+          "__example__": "Non renseignée"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "TextHeading",
+            "text": "${data.client}"
+          },
+          {
+            "type": "TextBody",
+            "text": "${data.product}"
+          },
+          {
+            "type": "TextCaption",
+            "text": "${data.reference}"
+          },
+          {
+            "type": "TextCaption",
+            "text": "Prix total"
+          },
+          {
+            "type": "TextBody",
+            "text": "${data.total}"
+          },
+          {
+            "type": "TextCaption",
+            "text": "Déjà payé"
+          },
+          {
+            "type": "TextBody",
+            "text": "${data.paid}"
+          },
+          {
+            "type": "TextCaption",
+            "text": "Reste à payer"
+          },
+          {
+            "type": "TextBody",
+            "text": "${data.balance}"
+          },
+          {
+            "type": "TextCaption",
+            "text": "Échéance"
+          },
+          {
+            "type": "TextBody",
+            "text": "${data.due_date}"
+          },
+          {
+            "type": "Footer",
+            "label": "Fermer",
+            "on-click-action": {
+              "name": "complete",
+              "payload": {}
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

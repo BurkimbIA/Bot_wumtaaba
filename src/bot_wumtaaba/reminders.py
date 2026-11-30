@@ -4,14 +4,17 @@ import json
 import re
 import time
 
-from .domain import text
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from .domain import schedule_status, text
 
 WINDOW = 23 * 3600
 MAX_LATENESS = 24 * 3600
 
 _JOIN = """
 SELECT r.*, e.status AS event_status, e.customer_phone, e.owner_sender,
-       a.reference, a.total, a.paid, a.due_date, a.client_phone,
+       a.reference, a.total, a.paid, a.due_date, a.client_phone, a.data AS agreement_data,
        c.reminders_enabled, v.last_inbound_at,
        COALESCE(k.granted,0) AS consent, k.source_message_id AS consent_source
 FROM reminders r
@@ -31,6 +34,9 @@ def _reason(row, now):
     if row["event_status"] != "open" or row["total"] is None or row["paid"] is None:
         return "cancelled"
     if row["paid"] >= row["total"]:
+        return "paid"
+    amount, _ = target(row)
+    if amount is not None and amount <= 0:
         return "paid"
     if row["reminders_enabled"] != 1:
         return "stopped"
@@ -75,13 +81,37 @@ def _within_window(row, now):
     return stamp is not None and 0 <= now - stamp < WINDOW
 
 
+def target(row, paid=None):
+    """Montant et date rappelés : l’échéance visée par ce rappel, sinon le solde et la date unique."""
+    paid = row["paid"] if paid is None else paid
+    balance = row["total"] - paid if row["total"] is not None and paid is not None else None
+    try:
+        data = json.loads(row.get("agreement_data") or "{}")
+    except (TypeError, ValueError):
+        data = {}
+    if data.get("installments") and row.get("scheduled_at"):
+        sent = datetime.fromtimestamp(row["scheduled_at"], ZoneInfo("Africa/Ouagadougou")).date()
+        items = schedule_status({**data, "total": row["total"]}, paid, date.min)
+        matched = False
+        for due in (sent, sent + timedelta(days=1)):
+            scheduled = [item for item in items if item["due_date"] == due]
+            if scheduled:
+                matched = True
+                amount = sum(item["remaining"] for item in scheduled)
+                if amount:
+                    return amount, due.isoformat()
+        if matched:
+            return 0, sent.isoformat()
+    return balance, row["due_date"]
+
+
 def _payload(row, settings, now):
-    balance = str(row["total"] - row["paid"])
+    amount, due = target(row)
+    balance = str(amount)
     reference = row["reference"]
-    due = row["due_date"]
     if _within_window(row, now):
         return text(
-            f"Rappel pour l’accord {reference} : solde {balance} F CFA, échéance {due}. "
+            f"Rappel pour l’accord {reference} : {balance} F CFA à payer, échéance {due}. "
             "Envoyez STOP pour arrêter les rappels."
         )
     if not settings.reminder_template_name:

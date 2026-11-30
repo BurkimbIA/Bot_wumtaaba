@@ -192,3 +192,58 @@ def test_unrelated_pending_commands_do_not_block(setup, sender, body):
     store.enqueue("unrelated", sender, {"type": "text", "text": {"body": body},
                                         "timestamp": str(NOW)})
     assert queue_due_reminders(store, settings, NOW) == 2
+
+
+PLAN = {"total": 30000, "paid": 10000, "installments": [
+    {"due_date": "2033-05-18", "amount": 5000, "label": "2 sacs"},
+    {"due_date": "2033-06-30", "amount": 15000, "label": "le reste"}]}
+
+
+def test_installment_reminder_targets_that_installment_amount(setup):
+    store, settings = setup
+    with store.db:
+        store.db.execute("UPDATE agreements SET data=%s WHERE id='abc'", (json.dumps(PLAN),))
+    assert queue_due_reminders(store, settings, NOW) == 2
+    body = store.db.execute("SELECT content FROM outbox WHERE category='reminder' LIMIT 1").fetchone()[0]
+    assert "5000 F CFA à payer, échéance 2033-05-18" in json.loads(body)["text"]["body"]
+
+
+def test_installment_already_covered_is_not_reminded(setup):
+    store, settings = setup
+    with store.db:
+        # Avance de 10 000 à la signature, puis 5 000 versés : la première échéance est couverte.
+        store.db.execute("UPDATE agreements SET data=%s,paid=15000 WHERE id='abc'", (json.dumps(PLAN),))
+    assert queue_due_reminders(store, settings, NOW) == 0
+    statuses = {row[0] for row in store.db.execute("SELECT status FROM reminders WHERE event_id='abc'")}
+    assert statuses == {"paid"}
+
+
+def test_each_installment_gets_its_own_reminders(make_store):
+    from bot_wumtaaba.migrations import normalize_agreement
+
+    store = make_store()
+    data = {**PLAN, "client_phone": "22670000002", "due_date": "2033-06-30"}
+    with store.db:
+        store.db.execute("INSERT INTO agreements(id,sender,data,created_at) VALUES('plan','22670000001',%s,%s)",
+                         (json.dumps(data), NOW - 86400 * 10))
+        normalize_agreement(store.db, "plan", "22670000001", data, NOW - 86400 * 10, NOW - 86400 * 10)
+    rows = store.db.execute("SELECT DISTINCT scheduled_at FROM reminders WHERE event_id='plan'").fetchall()
+    # Veille et jour même de chacune des deux échéances.
+    assert len(rows) == 4
+    store.close()
+
+
+def test_overlapping_installments_remind_the_next_unpaid_date():
+    from datetime import datetime, timezone
+
+    from bot_wumtaaba.reminders import target
+
+    plan = {"installments": [
+        {"due_date": "2033-05-18", "amount": 2000},
+        {"due_date": "2033-05-18", "amount": 3000},
+        {"due_date": "2033-05-19", "amount": 10000},
+    ]}
+    row = {"paid": 1000, "total": 15000, "agreement_data": json.dumps(plan),
+           "scheduled_at": datetime(2033, 5, 18, 9, tzinfo=timezone.utc).timestamp()}
+    assert target(row) == (4000, "2033-05-18")
+    assert target(row, paid=5000) == (10000, "2033-05-19")

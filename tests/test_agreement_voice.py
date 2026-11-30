@@ -58,7 +58,11 @@ async def begin(s, language="moore"):
 
 async def summary(s, language="moore"):
     state = await begin(s, language)
-    return (await s.bot.handle("owner", msg("Description de la vente"), state))[0]
+    state = (await s.bot.handle("owner", msg("Description de la vente"), state))[0]
+    if state.get("asking") == "client":
+        # En mooré, le nom et le numéro manquants sont demandés en une fois avant le résumé.
+        state = (await s.bot.handle("owner", msg("+22670123456"), state))[0]
+    return state
 
 
 async def test_language_choice_required_before_any_processing_and_old_buttons_expire(setup):
@@ -91,10 +95,13 @@ async def test_moore_audio_direct_transcription_translation_and_extraction(setup
     )
     s.ai.transcribe.assert_not_called()
     s.ai.extract.assert_awaited_once_with(s.bia.translate.return_value, {})
-    assert "Transcription mooré" in str(replies) and "Traduction française à vérifier" in str(
-        replies
-    )
+    # La transcription et la traduction ne sont plus montrées en mooré.
+    assert "Texte mooré issu du vocal" not in str(replies) and "Traduction" not in str(replies)
+    assert replies[0]["type"] == "audio" and state["asking"] == "client"
+    assert "skip:client" in str(replies) and "confirmation" not in state
+    state, replies, op = await s.bot.handle("owner", msg("+226 70 12 34 56"), state)
     assert state["confirmation"] and op is None and s.store.list_agreements("owner") == []
+    assert "✅ Enregistrer" in str(replies)
     state, _, op = await s.bot.handle("owner", click("confirm:" + state["confirmation"]), state)
     assert op["language"] == "moore" and op["total"] == 30000 and state == {}
 
@@ -137,7 +144,7 @@ async def test_translation_failure_preserves_original_and_prevents_extraction(se
     state, replies, op = await s.bot.handle(
         "owner", {"type": "audio", "audio": {"id": "123"}}, state
     )
-    assert "Texte mooré issu du vocal" in str(replies) and "indisponible" in str(replies)
+    assert "Texte mooré issu du vocal" not in str(replies) and "indisponible" in str(replies)
     assert "confirmation" not in state and op is None
     s.ai.extract.assert_not_called()
 
@@ -153,7 +160,130 @@ async def test_moore_text_and_correction_failure_invalidate_previous_summary(set
     assert op is None and "expiré" in str(replies)
 
 
-@pytest.mark.parametrize("language", ["french", "moore"])
+async def test_moore_complete_draft_uses_prerecorded_review_without_synthesis(setup):
+    s = setup
+    s.ai.extract.return_value = s.draft.model_copy(update={"client_phone": "22670123456"})
+    state = await begin(s)
+    state, replies, op = await s.bot.handle("owner", msg("Description"), state)
+    assert op is None and state["confirmation"]
+    assert replies[0]["type"] == "audio" and "_local_audio" not in replies[0]
+    s.bia.synthesize.assert_not_called()
+    s.ai.synthesize_french.assert_not_called()
+    body = replies[-1]["interactive"]["body"]["text"]
+    assert "reste 20 000 F" in body and "Client :" not in body
+    titles = [b["reply"]["title"] for b in replies[-1]["interactive"]["action"]["buttons"]]
+    assert titles == ["✅ Enregistrer", "🔁 Recommencer"]
+    _, replies, agreement = await s.bot.handle("owner", click("confirm:" + state["confirmation"]), state)
+    assert agreement["language"] == "moore" and replies[0]["type"] == "audio"
+    s.bia.synthesize.assert_not_called()
+
+
+async def test_moore_asks_client_once_for_name_and_phone_together(setup):
+    s = setup
+    # Récit libre sans client, prix ni date : une seule relance, sur le client.
+    s.ai.extract.return_value = Draft(product="riz")
+    state = await begin(s)
+    state, replies, _ = await s.bot.handle("owner", msg("riz"), state)
+    assert state["asking"] == "client" and replies[0]["type"] == "audio"
+    assert "Nom et numéro du client" in str(replies)
+    s.ai.extract.reset_mock()
+    state, replies, _ = await s.bot.handle("owner", msg("Moussa Sankara, tel : 70 12 34 56"), state)
+    s.ai.extract.assert_not_called()
+    assert state["draft"]["client"] == "Moussa Sankara"
+    assert state["draft"]["client_phone"] == "22670123456"
+    assert state["confirmation"] and "asking" not in state
+    assert state["draft"]["total"] is None and state["draft"]["due_date"] is None
+
+
+async def test_moore_name_only_answer_is_not_asked_again(setup):
+    s = setup
+    s.ai.extract.return_value = Draft(product="riz")
+    state = await begin(s)
+    state, _, _ = await s.bot.handle("owner", msg("riz"), state)
+    state, _, _ = await s.bot.handle("owner", msg("Awa"), state)
+    assert state["draft"]["client"] == "Awa" and state["draft"]["client_phone"] is None
+    assert state["confirmation"] and "asking" not in state
+
+
+async def test_moore_voice_answer_to_client_question_is_not_repeated(setup):
+    s = setup
+    s.ai.extract.return_value = Draft(product="riz")
+    state = await begin(s)
+    state, _, _ = await s.bot.handle("owner", msg("riz"), state)
+    s.ai.extract.return_value = Draft(product="riz", client="Awa")
+    state, _, _ = await s.bot.handle("owner", {"type": "audio", "audio": {"id": "9"}}, state)
+    assert "Qui est le client" in s.ai.extract.await_args.args[0]
+    assert state["confirmation"] and "asking" not in state
+
+
+async def test_written_name_corrects_story_name(setup):
+    s = setup
+    s.ai.extract.return_value = Draft(client="Mousa", product="riz")
+    state = await begin(s)
+    state, _, _ = await s.bot.handle("owner", msg("riz"), state)
+    state, _, _ = await s.bot.handle("owner", msg("Moussa Sankara 70123456"), state)
+    assert state["draft"]["client"] == "Moussa Sankara"
+
+
+@pytest.mark.parametrize("typed", ["56982354", "56 98 23 54", "+226 56 98 23 54", "0022656982354"])
+async def test_moore_typed_phone_is_accepted_without_models(setup, typed):
+    s = setup
+    state = await begin(s)
+    state, _, _ = await s.bot.handle("owner", msg("Description"), state)
+    assert state["asking"] == "client"
+    s.bia.translate.reset_mock()
+    s.ai.extract.reset_mock()
+    state, _, _ = await s.bot.handle("owner", msg(typed), state)
+    assert state["draft"]["client_phone"] == "22656982354" and state["confirmation"]
+    # Le numéro n’est jamais traduit ; seul le résumé vocal part du français vers le mooré.
+    assert all(c.kwargs.get("source") == "french" for c in s.bia.translate.await_args_list)
+    s.ai.extract.assert_not_called()
+
+
+async def test_moore_invalid_digits_explain_instead_of_repeating(setup):
+    s = setup
+    state = await begin(s)
+    state, _, _ = await s.bot.handle("owner", msg("Description"), state)
+    s.ai.extract.reset_mock()
+    state, replies, _ = await s.bot.handle("owner", msg("1234"), state)
+    assert "Numéro non reconnu" in str(replies) and state["asking"] == "client"
+    s.ai.extract.assert_not_called()
+
+
+async def test_moore_contact_share_fills_phone(setup):
+    s = setup
+    state = await begin(s)
+    state, _, _ = await s.bot.handle("owner", msg("Description"), state)
+    contact = {"type": "contacts", "contacts": [{"phones": [{"phone": "+226 70 12 34 56", "wa_id": "22670123456"}]}]}
+    state, _, _ = await s.bot.handle("owner", contact, state)
+    assert state["draft"]["client_phone"] == "22670123456" and state["confirmation"]
+
+
+async def test_contact_from_address_book_fills_missing_name_and_local_number(setup):
+    s = setup
+    s.ai.extract.return_value = Draft(product="riz")
+    state = await begin(s)
+    state, _, _ = await s.bot.handle("owner", msg("riz"), state)
+    assert state["asking"] == "client"
+    # Partage possible à tout moment, même pendant la question du nom.
+    contact = {"type": "contacts", "contacts": [
+        {"name": {"formatted_name": "Awa Ouédraogo"}, "phones": [{"phone": "70 12 34 56"}]}]}
+    state, _, _ = await s.bot.handle("owner", contact, state)
+    assert state["draft"]["client"] == "Awa Ouédraogo"
+    assert state["draft"]["client_phone"] == "22670123456" and state["confirmation"]
+
+
+async def test_contact_keeps_name_from_story(setup):
+    s = setup
+    state = await begin(s)
+    state, _, _ = await s.bot.handle("owner", msg("Description"), state)
+    contact = {"type": "contacts", "contacts": [
+        {"name": {"formatted_name": "Awa boutique"}, "phones": [{"phone": "70 12 34 56"}]}]}
+    state, _, _ = await s.bot.handle("owner", contact, state)
+    assert state["draft"]["client"] == "Awa" and state["draft"]["client_phone"] == "22670123456"
+
+
+@pytest.mark.parametrize("language", ["french"])
 async def test_summary_audio_is_opt_in_and_does_not_save_or_confirm(setup, language):
     s = setup
     state = await summary(s, language)
@@ -183,6 +313,7 @@ async def test_stale_readback_button_and_changed_amounts_never_generate_speech(s
     _, replies, _ = await s.bot.handle("owner", click("read:old"), state)
     assert "expiré" in str(replies)
     s.bia.synthesize.assert_not_called()
+    s.wa.upload_audio.reset_mock()
     s.bia.translate.return_value = "Une traduction avec seulement 90000 francs."
     _, replies, op = await s.bot.handle("owner", click("read:" + state["confirmation"]), state)
     assert "intitulés du résumé est invalide" in str(replies) and op is None
@@ -285,19 +416,15 @@ async def test_moore_readback_protects_numbers_and_date_from_translation(setup):
         assert exact in result
 
 
-async def test_partial_moore_voice_gets_summary_without_missing_field_questions(setup):
+async def test_partial_moore_voice_asks_missing_fields_instead_of_summary(setup):
     s = setup
     s.ai.extract.return_value = Draft(product="riz", total=30000)
     state = await begin(s, "moore")
     state, replies, op = await s.bot.handle(
         "owner", {"id": "partial-voice", "type": "audio", "audio": {"id": "123"}}, state
     )
-    assert state["confirmation"] and op is None
-    assert "Accord à vérifier" in str(replies) and "Non renseigné" in str(replies)
-    assert "Valider sans numéro" in str(replies)
-    assert "numéro du client" in str(replies)
-    assert "Choisir le client" not in str(replies)
-    assert state["draft"]["paid"] is None and state["draft"]["due_date"] is None
+    assert op is None and "confirmation" not in state and state["asking"] == "client"
+    assert "Nom et numéro du client" in str(replies) and "Non renseigné" not in str(replies)
 
 
 async def test_partial_readback_keeps_unknown_amounts_unknown(setup):

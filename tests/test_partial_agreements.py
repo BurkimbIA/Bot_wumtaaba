@@ -73,7 +73,7 @@ def test_unknown_balance_cannot_accept_payment_or_settlement(store):
     assert store.payment_history(OWNER, IDENTIFIER) == []
     assert store.get_agreement(OWNER, IDENTIFIER)["paid"] is None
     detail = payments.detail(store, OWNER, IDENTIFIER)
-    assert "Non renseigné" in str(detail) and "Client non renseigné" in str(detail)
+    assert "reste ?" in str(detail) and "Client non renseigné" in str(detail)
     assert "Ajouter paiement" not in str(detail)
 
 

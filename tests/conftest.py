@@ -74,3 +74,13 @@ def dump():
         )
 
     return run
+
+
+@pytest.fixture(autouse=True)
+def _fresh_label_cache():
+    # The generic label cache is process-wide; each test starts from an empty one.
+    from bot_wumtaaba import agreement_voice
+
+    agreement_voice._LABEL_CACHE.clear()
+    yield
+    agreement_voice._LABEL_CACHE.clear()

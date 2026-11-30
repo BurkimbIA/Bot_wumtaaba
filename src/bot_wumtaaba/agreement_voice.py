@@ -1,5 +1,6 @@
 """Bounded Mooré/French processing for the agreement dialogue."""
 
+import inspect
 import re
 
 from .clients import MediaError
@@ -65,6 +66,9 @@ def verify_spoken_amounts(translated, draft):
         )
 
 
+_LABEL_CACHE: dict = {}
+
+
 async def moore_spoken_summary(api, draft):
     """Translate prose separately; monetary values and the date never enter the translator."""
     if api is None:
@@ -82,14 +86,17 @@ async def moore_spoken_summary(api, draft):
         "Vérifie avant d’enregistrer.",
         "Non renseigné",
     ]
-    # Cache only generic labels on the existing provider client, never user data.
+    # Cache only generic labels, never user data; shared across clients so short-lived
+    # clients (simulator turns) do not retranslate the nine labels on every summary.
+    bridge = getattr(api, "bridge", None)
+    selected = getattr(bridge, "selected_model", None)
     key = (
-        getattr(getattr(api, "bridge", None), "provider", "cloud"),
+        type(api).__name__,
+        getattr(bridge, "provider", "cloud"),
         getattr(getattr(api, "s", None), "burkimbia_translation_model", "default"),
+        selected("translation") if callable(selected) and not inspect.iscoroutinefunction(selected) else None,
     )
-    cache = getattr(api, "_agreement_label_cache", None)
-    if not isinstance(cache, dict):
-        cache = {}
+    cache = _LABEL_CACHE
     labels = cache.get(key)
     if labels is None:
         labels = [await api.translate(p, source="french", target="moore") for p in prompts]
@@ -99,7 +106,6 @@ async def moore_spoken_summary(api, draft):
                 "Le résumé écrit reste disponible."
             )
         cache[key] = labels
-        api._agreement_label_cache = cache
     product = await translate_all(api, draft.product, "french", "moore") if draft.product else labels[8]
     spoken = "\n".join(
         [

@@ -113,13 +113,15 @@ def test_text_correction_confirmation_payment_and_history(client):
     assert send(client, saved, action=button(corrected, "confirm:"))["agreements"] == saved["agreements"]
     listing = send(client, saved, action="list:0")
     detail = send(client, listing, action=button(listing, "detail:"))
-    payment = send(client, detail, action=button(detail, "payment:"))
+    # « Ajouter paiement » est retiré des écrans pour l’instant ; le parcours reste joignable.
+    payment = send(client, detail, action="payment:" + row["id"])
     # French payment vocals keep deterministic integer parsing after ASR.
     preview = send(client, payment, audio_base64=wav())
     assert preview["agreements"][0]["paid"] == 7000
     paid = send(client, preview, action=button(preview, "payconfirm:"))
     assert paid["agreements"][0]["balance"] == 11000
-    history = send(client, paid, action=button(paid, "detail:"))
+    fiche = send(client, paid, action=button(paid, "detail:"))
+    history = send(client, fiche, action=button(fiche, "history:"))
     body = "\n".join(reply.get("text", {}).get("body", "") for reply in history["replies"])
     assert "7 000 F CFA" in body and "2 000 F CFA" in body
     calendar = send(client, history, text="calendrier")
@@ -146,6 +148,11 @@ def test_moore_selected_models_partial_agreement_and_reset_isolation(client):
         ("extract", "gemini-test"),
     ]
     assert [stage["output"] for stage in preview["stages"][:2]] == ["mooré partiel", "accord partiel"]
+    # Seul le numéro manque : prix et date restent facultatifs, sans relance.
+    assert preview["replies"][0]["type"] == "audio"
+    # Fiche contact partagée depuis l’annuaire, comme sur WhatsApp.
+    preview = send(client, preview, contact={"name": "Awa", "phone": "70 12 34 56"})
+    assert preview["draft"]["client_phone"] == "22670123456"
     saved = send(client, preview, action=button(preview, "confirm:"))
     row = saved["agreements"][0]
     assert row["balance"] is None and row["due_date"] is None
@@ -179,7 +186,8 @@ def test_calendar_keeps_past_and_settled_events_like_shared_store(client):
     settled = send(client, calendar, text="réglé " + row["reference"])
     assert settled["agreements"][0]["balance"] == 0
     assert settled["agreements"][0]["status"] == "settled"
-    history = send(client, settled, action="detail:" + row["id"])
+    fiche = send(client, settled, action="detail:" + row["id"])
+    history = send(client, fiche, action=button(fiche, "history:"))
     assert "Règlement déclaré : 15 000 F CFA" in str(history["replies"])
     calendar = send(client, settled, text="calendrier")
     assert "2000-01-10" in str(calendar["replies"]) and "settled" in str(calendar["replies"])

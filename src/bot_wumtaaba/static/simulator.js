@@ -4,7 +4,7 @@ let sessionId=null,busy=false,catalog=null,pendingAudio=null,lastAudio=null,inpu
 const outgoingUrls=[];
 function node(tag,className,text){const n=document.createElement(tag);if(className)n.className=className;if(text!==undefined)n.textContent=String(text);return n;}
 function currentModels(){return {provider:$('provider').value,transcription_model:$('transcription-model').value||null,translation_model:$('mo-fr-model').value||null};}
-function controls(){document.querySelectorAll('[data-control]').forEach(el=>{el.disabled=busy||Boolean(recording);});$('record').disabled=busy;$('send').disabled=busy||Boolean(recording)||!sessionId;$('reset-session').disabled=busy||Boolean(recording)||!sessionId;$('discard-audio').disabled=busy||Boolean(recording)||!pendingAudio;$('reuse-audio').disabled=busy||Boolean(recording)||!lastAudio;$('compare-audio').disabled=busy||Boolean(recording)||!lastAudio;$('send').firstChild.textContent=pendingAudio?'Envoyer le vocal ':'Envoyer ';}
+function controls(){document.querySelectorAll('[data-control]').forEach(el=>{el.disabled=busy||Boolean(recording);});$('record').disabled=busy;$('send').disabled=busy||Boolean(recording)||!sessionId;$('reset-session').disabled=busy||Boolean(recording);$('discard-audio').disabled=busy||Boolean(recording)||!pendingAudio;$('reuse-audio').disabled=busy||Boolean(recording)||!lastAudio;$('compare-audio').disabled=busy||Boolean(recording)||!lastAudio;$('send').firstChild.textContent=pendingAudio?'Envoyer le vocal ':'Envoyer ';}
 function setBusy(value){busy=value;controls();}
 function showError(message){$('chat-error').textContent=message;$('chat-error').hidden=false;}
 function hideError(){$('chat-error').hidden=true;$('chat-error').textContent='';}
@@ -47,8 +47,24 @@ function showSession(data){
 async function post(path,body){
  const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  let data;try{data=await response.json();}catch{throw Error('Le laboratoire ne répond pas correctement. Relancez-le puis réessayez.');}
- if(!response.ok||data.ok===false){const detail=typeof data.detail==='string'?data.detail:data.error;const error=Error(response.status===410?'Cette session a expiré. Rechargez la page pour ouvrir un nouvel essai.':detail||'Le message n’a pas pu être traité. Réessayez.');error.stages=data.stages;throw error;}
+ if(!response.ok||data.ok===false){const detail=typeof data.detail==='string'?data.detail:data.error;const error=Error(detail||'Le message n’a pas pu être traité. Réessayez.');error.status=response.status;error.stages=data.stages;throw error;}
  return data;
+}
+function clearSession(){
+ sessionId=null;
+ $('chat').replaceChildren();$('stages').replaceChildren();stageCount=0;appendStages([]);
+ $('session-ledger').textContent='';$('engine-info').textContent='';
+ outgoingUrls.splice(0).forEach(url=>URL.revokeObjectURL(url));
+}
+async function recoverSession(expired=true){
+ clearSession();
+ try{
+  showSession(await post('/admin/api/simulator/session',{}));
+  $('chat-status').textContent=expired?'La session a expiré. Reprenez le parcours dans ce nouvel essai, puis envoyez votre message quand vous êtes prêt.':'Choisissez une action ou écrivez votre message.';
+ }catch(error){
+  showError(error.message);
+  $('chat-status').textContent='Le nouvel essai n’a pas pu démarrer. Utilisez « Recommencer tout l’essai » pour réessayer.';
+ }
 }
 async function audioBase64(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(Error('Le fichier audio est illisible.'));reader.readAsDataURL(blob);});}
 function clearPendingAudio(){pendingAudio=null;if(inputUrl)URL.revokeObjectURL(inputUrl);inputUrl=null;$('input-audio').removeAttribute('src');$('audio-preview').hidden=true;$('audio-file').value='';controls();}
@@ -67,13 +83,18 @@ async function sendTurn(message,label){
   if(message.text!==undefined&&$('message').value===textBefore)$('message').value='';
   if(message.audio&&pendingAudio===audioBefore)clearPendingAudio();
   $('chat-status').textContent='À vous de répondre.';
- }catch(error){appendStages(error.stages);showError(error.message);$('chat-status').textContent='Votre message reste disponible pour réessayer.';}
+ }catch(error){
+  if(error.status===410)await recoverSession();
+  else{appendStages(error.stages);showError(error.message);$('chat-status').textContent='Votre message reste disponible pour réessayer.';}
+ }
  finally{setBusy(false);scrollChat();}
 }
 
 $('composer').onsubmit=event=>{event.preventDefault();if(pendingAudio)return sendTurn({audio:pendingAudio},'Message vocal');const text=$('message').value.trim();if(text)return sendTurn({text},text);};
 $('message').onkeydown=event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();$('composer').requestSubmit();}};
 $('discard-audio').onclick=clearPendingAudio;
+$('contact-toggle').onclick=()=>{const form=$('contact-form'),open=form.hidden;form.hidden=!open;$('contact-toggle').setAttribute('aria-expanded',String(open));if(open)$('contact-name').focus();};
+$('contact-send').onclick=async()=>{const name=$('contact-name').value.trim(),phone=$('contact-phone').value.trim();if(!phone){showError('Saisissez le numéro du contact.');return;}await sendTurn({contact:{name,phone}},'👤 '+(name||'Contact')+' · '+phone);if(!$('chat-error').hidden)return;$('contact-name').value='';$('contact-phone').value='';$('contact-form').hidden=true;$('contact-toggle').setAttribute('aria-expanded','false');};
 $('compare-audio').onclick=async()=>{
  if(!lastAudio||busy||recording)return;
  const audio=lastAudio,settings=currentModels();setBusy(true);hideError();
@@ -92,12 +113,24 @@ $('compare-audio').onclick=async()=>{
 $('reuse-audio').onclick=()=>{if(!lastAudio||busy||recording)return;selectAudio(lastAudio.blob,lastAudio.name);$('record-status').textContent='Dernier vocal repris. Choisissez les modèles puis envoyez-le à nouveau.';};
 $('audio-file').onchange=()=>{const file=$('audio-file').files?.[0];if(!file)return;if(!file.size||file.size>7*1024*1024){showError('Choisissez un audio non vide de 7 Mo maximum.');$('audio-file').value='';return;}if(file.type&&!file.type.startsWith('audio/')){showError('Choisissez un fichier audio.');return;}hideError();selectAudio(file,file.name);$('record-status').textContent='Audio prêt. Son envoi utilise les modèles sélectionnés.';};
 document.querySelectorAll('[data-command]').forEach(button=>{button.onclick=()=>sendTurn({text:button.dataset.command},button.dataset.command);});
-$('reset-session').onclick=async()=>{if(busy||recording||!sessionId)return;setBusy(true);hideError();try{const result=await post('/admin/api/simulator/reset',{session_id:sessionId});$('chat').replaceChildren();$('stages').replaceChildren();stageCount=0;outgoingUrls.splice(0).forEach(url=>URL.revokeObjectURL(url));clearPendingAudio();lastAudio=null;$('message').value='';showSession(result);$('chat-status').textContent='Nouvel essai prêt.';}catch(error){showError(error.message);}finally{setBusy(false);}};
+$('reset-session').onclick=async()=>{
+ if(busy||recording)return;
+ setBusy(true);hideError();
+ try{
+  if(!sessionId){await recoverSession(false);return;}
+  const result=await post('/admin/api/simulator/reset',{session_id:sessionId});
+  clearSession();clearPendingAudio();lastAudio=null;$('message').value='';
+  showSession(result);$('chat-status').textContent='Nouvel essai prêt.';
+ }catch(error){
+  if(error.status===410)await recoverSession();
+  else showError(error.message);
+ }finally{setBusy(false);}
+};
 function fillModels(id,items,preferred){const select=$(id),old=select.value;select.replaceChildren();for(const value of items){const option=node('option','',value.label+(value.available?'':' · non installé'));option.value=value.id;option.disabled=!value.available;select.append(option);}select.value=items.some(x=>x.id===old&&x.available)?old:(items.find(x=>x.id===preferred&&x.available)||items.find(x=>x.default&&x.available)||items.find(x=>x.available))?.id||'';}
 function updateModelNote(){
  const selected=currentModels();
  if(selected.provider==='cloud')$('models-note').textContent='Les appels cloud utilisent les services configurés et peuvent être facturés.';
- else if([selected.transcription_model,selected.translation_model].some(id=>id?.startsWith('antigravity/')))$('models-note').textContent='Les étapes confiées à Neon Low passent par le Mac connecté et utilisent Google Antigravity.';
+ else if([selected.transcription_model,selected.translation_model].some(id=>id?.startsWith('antigravity/')))$('models-note').textContent='Le modèle sélectionné envoie le contenu de l’étape sélectionnée à Google via Antigravity sur ce Mac. Gardez le Mac allumé et connecté à Internet.';
  else $('models-note').textContent='Le prochain vocal mooré utilise ces modèles. Le français est traité par Gemini, comme dans WhatsApp. Aucun modèle n’est téléchargé automatiquement.';
 }
 function updateModels(){
@@ -115,7 +148,7 @@ $('transcription-model').onchange=updateModelNote;
 $('mo-fr-model').onchange=updateModelNote;
 async function initialize(){setBusy(true);hideError();try{showSession(await post('/admin/api/simulator/session',{}));$('chat-status').textContent='Choisissez une action ou écrivez votre message.';}catch(error){showError(error.message);$('chat-status').textContent='Conversation indisponible.';}finally{setBusy(false);}}
 async function loadModels(){try{const response=await fetch('/admin/api/check/models');if(!response.ok)throw Error();catalog=await response.json();updateModels();}catch{$('models-note').textContent='Catalogue indisponible. Rechargez la page pour choisir les modèles du Mac connecté.';}}
-async function availability(){try{const response=await fetch('/admin/api/check/status');if(!response.ok)throw Error();const data=await response.json();$('availability').textContent='Mac '+(data.mac?.status==='ok'?'en ligne':'hors ligne')+' · Cloud '+(data.cloud_configured?'configuré':'non configuré');}catch{$('availability').textContent='État des modèles indisponible.';}}
+async function availability(){try{const response=await fetch('/admin/api/check/status');if(!response.ok)throw Error();const data=await response.json();$('availability').textContent='Service Mac BurkimbIA '+(data.mac?.status==='ok'?'en ligne':'hors ligne')+' · Cloud '+(data.cloud_configured?'configuré':'non configuré');}catch{$('availability').textContent='État des modèles indisponible.';}}
 function wav16(buffer){const samples=buffer.getChannelData(0),data=new ArrayBuffer(44+samples.length*2),view=new DataView(data);const write=(at,text)=>{for(let i=0;i<text.length;i++)view.setUint8(at+i,text.charCodeAt(i));};write(0,'RIFF');view.setUint32(4,36+samples.length*2,true);write(8,'WAVE');write(12,'fmt ');view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);view.setUint32(24,16000,true);view.setUint32(28,32000,true);view.setUint16(32,2,true);view.setUint16(34,16,true);write(36,'data');view.setUint32(40,samples.length*2,true);for(let i=0;i<samples.length;i++){const n=Math.max(-1,Math.min(1,samples[i]));view.setInt16(44+i*2,n<0?n*32768:n*32767,true);}return new Blob([data],{type:'audio/wav'});}
 function stopRecording(){if(recording?.state==='recording'){recording.state='stopping';clearInterval(recordTimer);recording.capture.port.postMessage({stop:true});$('record').disabled=true;$('record-status').textContent='Préparation du vocal…';}}
 $('record').onclick=async()=>{

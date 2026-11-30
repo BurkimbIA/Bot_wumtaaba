@@ -48,8 +48,15 @@
         <div class="composer-actions">
           <button id="record" type="button" title="Enregistrer un vocal">● Vocal</button>
           <label class="file-button" for="audio-file">Joindre un audio<input id="audio-file" data-control type="file" accept="audio/*"></label>
+          <button id="contact-toggle" data-control type="button" aria-expanded="false" aria-controls="contact-form">Contact</button>
           <button id="send" data-control type="submit" class="send">Envoyer <span aria-hidden="true">↗</span></button>
         </div>
+        <fieldset id="contact-form" class="contact-form" hidden>
+          <legend>Partager un contact de l’annuaire</legend>
+          <label>Nom<input id="contact-name" data-control maxlength="100" autocomplete="off"></label>
+          <label>Numéro<input id="contact-phone" data-control maxlength="30" inputmode="tel" autocomplete="off" placeholder="70 12 34 56"></label>
+          <button id="contact-send" data-control type="button">Partager le contact</button>
+        </fieldset>
         <p id="record-status" class="record-status" role="status">Le micro est éteint. Aucun audio n’est envoyé automatiquement.</p>
       </form>
     </section>

@@ -280,6 +280,7 @@ def test_public_installer_is_authenticated_and_origin_guarded(environment):
 @pytest.mark.parametrize(("environment", "asr_model", "mt_model"), [
     ("development", "burkimbia/BIA-WHISPER-LARGE-SACHI_V2", "burkimbia/BIA-NLLB-600M-10E-CD-CRCL"),
     ("production", "antigravity/neon", "antigravity/neon"),
+    ("production", "antigravity/carbon-low", "antigravity/carbon-low"),
 ])
 def test_native_runner_uses_selected_checkpoint_through_request_context(environment, asr_model, mt_model):
     from types import SimpleNamespace

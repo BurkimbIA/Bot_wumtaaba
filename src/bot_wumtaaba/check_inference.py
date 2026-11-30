@@ -8,7 +8,7 @@ import time
 import httpx
 from fastapi import HTTPException, Request
 
-from .burkimbia import NEON_MODEL_ID
+from .burkimbia import WHATSAPP_MODELS
 from .runpod import RunPodClient
 from .clients import Intelligence, MediaError
 
@@ -18,7 +18,7 @@ MAC_MODELS = {
     "transcription": {
         "burkimbia/BIA-WHISPER-LARGE-SACHI_V2": "Whisper Large · SACHI V2",
         "burkimbia/wav2vec-mos": "wav2vec-mos · PyTorch · CPU",
-        NEON_MODEL_ID: "Gemini 4 Neon (Low) · Antigravity via le Mac",
+        **WHATSAPP_MODELS,
     },
     "translation": {
         "burkimbia/BIA-NLLB-600M-10E-CD-CRCL": "NLLB 600M · 10E-CD-CRCL",
@@ -26,7 +26,7 @@ MAC_MODELS = {
         "burkimbia/BIA-MISTRAL-7B-SACHI_merged": "Mistral 7B · SACHI",
         "burkimbia/tengsoaba-4b": "Tengsoaba 4B · instruction de traduction",
         "burkimbia/yaaba-4B": "Yaaba 4B · instruction de traduction",
-        NEON_MODEL_ID: "Gemini 4 Neon (Low) · Antigravity via le Mac",
+        **WHATSAPP_MODELS,
     },
 }
 CLOUD_MODELS = {

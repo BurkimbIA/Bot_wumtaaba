@@ -78,6 +78,25 @@ class Store:
         with self.lock, self.db:
             self.db.execute(SCHEMA)
 
+    def whatsapp_models(self):
+        with self.lock:
+            return dict(self.db.execute(
+                "SELECT transcription, translation FROM whatsapp_model_config WHERE id=1"
+            ).fetchone())
+
+    def set_whatsapp_models(self, transcription, translation):
+        with self.lock, self.db:
+            changed = self.db.execute(
+                "UPDATE whatsapp_model_config SET transcription=%s, translation=%s WHERE id=1 "
+                "AND (transcription, translation) IS DISTINCT FROM (%s,%s)",
+                (transcription, translation, transcription, translation),
+            )
+            if changed.rowcount:
+                self._audit("whatsapp_models_changed", "moore", {
+                    "transcription": transcription, "translation": translation,
+                })
+            return self.whatsapp_models()
+
     def create_admin_session(self, token_hash, credential_hash, now, expires_at):
         with self.lock, self.db:
             self.db.execute(

@@ -12,6 +12,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
 
+from .agreements_flow import flow_replies
 from .admin import install_admin
 from .burkimbia import BurkimbIA
 from .clients import Intelligence, MediaError, WhatsApp
@@ -80,6 +81,8 @@ async def process_once(store, conversation, whatsapp, *, settings=None):
             state, replies, agreement = await conversation.handle(
                 job["sender"], job["message"], state
             )
+            if settings and settings.whatsapp_agreements_flow_id:
+                replies = flow_replies(store, job["sender"], replies, settings)
             store.finish_inbox(job["id"], job["sender"], state, replies, agreement)
         except (MediaError, ValueError) as exc:
             # Pas de détail provider ni de message utilisateur dans les logs.

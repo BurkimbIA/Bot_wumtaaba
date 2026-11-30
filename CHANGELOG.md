@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- Le parcours WhatsApp accepte le nom et le numéro en une étape, affiche les accords par nom de famille et détaille les échéances et leurs rappels. Le parcours mooré utilise des consignes audio préenregistrées.
 - Choix persistant de Carbon Low ou Neon Low pour la transcription et la traduction du bot WhatsApp en mooré depuis le back-office. Carbon Low est aussi disponible dans le simulateur.
 - Neon Low via Antigravity sur le Mac connecté pour la transcription des vocaux mooré et leur traduction en français, avec sélection indépendante des deux modèles dans le simulateur.
 - Simulateur WhatsApp accessible aux administrateurs en dev et en production, avec conversations, accords et audios de test isolés du carnet réel.

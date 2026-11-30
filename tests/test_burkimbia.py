@@ -173,3 +173,25 @@ async def test_dynamic_switch_and_yaaba():
         assert await client.translate("Bonjour") == "cloud"
         with pytest.raises(MediaError, match="Yaaba"):
             await client.chat("Bonjour", [])
+
+
+@pytest.mark.parametrize("provider", ["cloud", "mac"])
+async def test_neon_for_moore_input_preserves_other_routes(provider):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    bridge = SimpleNamespace(provider=provider, submit=AsyncMock(side_effect=[
+        {"text": "Laafi"}, {"output": "Bonjour"}, {"output": "Retour Mac"},
+    ]))
+    cloud = httpx.MockTransport(lambda req: httpx.Response(200, json={"output": "Retour cloud"}))
+    async with httpx.AsyncClient(transport=cloud) as http:
+        api = BurkimbIA(settings(moore_neon_enabled=True), http, bridge)
+        assert await api.transcribe(b"audio", "voix.ogg", "audio/ogg") == "Laafi"
+        assert await api.translate("Laafi", "moore", "french") == "Bonjour"
+        for call, expected_route in zip(bridge.submit.await_args_list, ["/transcribe", "/translate"], strict=True):
+            route, payload = call.args
+            assert route == expected_route and payload["model_id"] == "antigravity/neon"
+        assert bridge.submit.await_args_list[0].args[1]["language"] == "moore"
+        assert await api.translate("Bonjour") == ("Retour Mac" if provider == "mac" else "Retour cloud")
+        if provider == "mac":
+            assert "model_id" not in bridge.submit.await_args.args[1]

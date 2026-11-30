@@ -69,7 +69,7 @@ async function loadConversation(phone){const id=++detailId,p=$('conversation-det
 function models(data){
  const current=data.provider==='mac'?'Mac local':'Cloud BurkimbIA',macAvailable=data.mac_online===true&&data.configured===true;
  const status=panel('Configuration actuelle'),body=el('div','panel-body');
- const row=el('div','model-status');row.append(primary(current,'Mode actif pour les prochaines demandes'),el('span','badge '+(macAvailable?'good':'wait'),macAvailable?'Mac en ligne':data.configured?'Mac hors ligne':'Mac à configurer'));
+ const row=el('div','model-status');row.append(primary(current,data.moore_neon_enabled?'Mode pour les autres services BurkimbIA':'Mode actif pour les prochaines demandes'),el('span','badge '+(macAvailable?'good':'wait'),macAvailable?'Mac en ligne':data.configured?'Mac hors ligne':'Mac à configurer'));
  body.append(row,el('p','subtitle','Dernier contact du Mac : '+date(data.last_seen,true)));status.append(body);content.append(status);
  const choices=el('div','models-grid'),error=el('div','notice models-note');error.setAttribute('role','alert');error.hidden=true;
  const buttons=[];
@@ -89,7 +89,7 @@ function models(data){
   card.append(label,el('h2','',title),el('p','subtitle',description),button);choices.append(card);
  }
  const check=panel('Routage des essais Check');const cb=el('div','panel-body');cb.append(el('p','subtitle','Mac : modèles locaux via le connecteur. RunPod direct : transcription Whisper uniquement. Les choix de Check ne changent pas le routage du bot.'),Object.assign(el('a','button','Ouvrir Wumtaaba Check'),{href:'/admin/check'}));check.append(cb);content.append(check);
- content.append(choices,error,el('p','subtitle models-note','Ce choix s’applique aux services BurkimbIA et à la transcription, à la traduction et à la lecture en mooré des accords Wuumtaaba. L’extraction du brouillon français et la voix française utilisent Gemini.'));
+ content.append(choices,error,el('p','subtitle models-note',data.moore_neon_enabled?'Neon Low transcrit les vocaux mooré et les traduit en français via Antigravity sur le Mac. Le choix ci-dessus pilote les autres services BurkimbIA.':'Ce choix s’applique aux services BurkimbIA et à la transcription, à la traduction et à la lecture en mooré des accords Wuumtaaba. L’extraction du brouillon français et la voix française utilisent Gemini.'));
 }
 
 async function load(preserveSearch=false){

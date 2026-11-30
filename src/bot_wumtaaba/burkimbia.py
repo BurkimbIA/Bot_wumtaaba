@@ -17,6 +17,9 @@ if TYPE_CHECKING:
     from .config import Settings
 
 
+NEON_MODEL_ID = "antigravity/neon"
+
+
 class BurkimbIA:
     def __init__(self, settings: Settings, http: httpx.AsyncClient, bridge=None):
         self.s, self.http = settings, http
@@ -34,8 +37,15 @@ class BurkimbIA:
             raise ValueError("BurkimbIA requires an HTTPS API URL without credentials or query.")
 
     async def _request(self, route: str, payload: dict) -> dict:
-        if self.bridge is not None and self.bridge.provider == "mac":
+        use_neon = self.s.moore_neon_enabled and (
+            route == "/transcribe" or (route == "/translate" and payload["src_lang"] == "moore")
+        )
+        if use_neon or (self.bridge is not None and self.bridge.provider == "mac"):
+            if self.bridge is None:
+                raise MediaError("Le connecteur Mac pour Neon Low est indisponible.")
             payload = dict(payload)
+            if use_neon:
+                payload["model_id"] = NEON_MODEL_ID
             if route == "/transcribe":
                 payload["language"] = "moore"
             result = await self.bridge.submit(route, payload)

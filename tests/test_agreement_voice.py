@@ -521,3 +521,14 @@ async def test_local_phone_written_in_story_is_kept(setup):
         "owner", msg("2 sacs de riz à Ali Traoré, 70 12 34 56, pour 50 000 F."), state)
     assert state["draft"]["client_phone"] == "22670123456" and state["confirmation"]
     assert "Qui est le client" not in str(replies)
+
+
+async def test_moore_choice_sends_short_text_without_welcome_voice(setup):
+    s = setup
+    state, _, _ = await s.bot.handle("owner", click("new"), {})
+    state, replies, op = await s.bot.handle(
+        "owner", click("language:moore:" + state["language_choice"]), state
+    )
+    assert op is None and state["language"] == "moore"
+    assert [r["type"] for r in replies] == ["text"] and "Raconte ta vente" in str(replies)
+    s.wa.upload_audio.assert_not_awaited()

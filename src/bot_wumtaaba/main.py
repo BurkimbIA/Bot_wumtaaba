@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager, suppress
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse
 
 from .admin import install_admin
 from .burkimbia import BurkimbIA
@@ -226,6 +226,10 @@ def create_app(settings: Settings | None = None, *, run_worker=True) -> FastAPI:
         finally:
             app.state.active_requests -= 1
             app.state.last_request = time.monotonic()
+
+    @app.get("/", include_in_schema=False)
+    async def home():
+        return RedirectResponse("/admin?view=models", status_code=303)
 
     @app.get("/healthz")
     async def health():

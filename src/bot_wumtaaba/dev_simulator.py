@@ -10,6 +10,7 @@ import binascii
 import hashlib
 import importlib
 import json
+import logging
 import secrets
 import sqlite3
 import threading
@@ -121,7 +122,10 @@ class MemoryStore:
         return True
 
     def list_agreements(self, sender, offset=0, limit=6):
+        from .domain import sort_key
+
         rows = sorted(self.agreements.values(), key=lambda row: (row["created_at"], row["id"]), reverse=True)
+        rows.sort(key=lambda row: sort_key(row.get("client"), row.get("client_family_name")))
         return deepcopy(rows[offset : offset + limit])
 
     def get_agreement(self, sender, reference):
@@ -292,6 +296,9 @@ async def read_body(request):
         raise HTTPException(422, "Données de conversation invalides.") from None
 
 
+LOG = logging.getLogger("uvicorn.error")
+
+
 async def trace(stages, task, model, value, work):
     start = time.perf_counter()
     stage = {"task": task, "model": model, "input": value}
@@ -327,8 +334,24 @@ def _install_engine(app, config, runner, intelligence_factory=None):
         return session
 
     async def turn(session, body, message):
-        modules = bot_modules()
+        started = time.perf_counter()
         stages = []
+        try:
+            return await _turn(session, body, message, stages)
+        finally:
+            # Une ligne par tour : durée totale et détail des appels de modèles, dans l’ordre.
+            detail = " · ".join(
+                f"{stage['task']}[{stage.get('model') or '?'}] {stage.get('seconds', 0):.1f}s"
+                + (" ERREUR" if stage.get("error") else "")
+                for stage in stages
+            )
+            LOG.info(
+                "simulateur tour %s : %.1fs au total, %d appels — %s",
+                message.get("type"), time.perf_counter() - started, len(stages), detail or "aucun modèle",
+            )
+
+    async def _turn(session, body, message, stages):
+        modules = bot_modules()
         keys = config()
         settings = SimpleNamespace(
             public_access=True,
@@ -503,12 +526,23 @@ def _install_engine(app, config, runner, intelligence_factory=None):
     async def conversation_turn(request: Request):
         body = await read_body(request)
         session = find(body)
-        inputs = [name for name in ("text", "action", "audio_base64") if name in body]
+        inputs = [name for name in ("text", "action", "audio_base64", "contact") if name in body]
         if len(inputs) != 1:
-            raise HTTPException(422, "Envoyez un texte, un bouton ou un vocal à la fois.")
+            raise HTTPException(422, "Envoyez un texte, un bouton, un vocal ou un contact à la fois.")
         kind = inputs[0]
         value = body[kind]
-        if kind != "audio_base64" and (
+        if kind == "contact":
+            # Fiche contact WhatsApp, comme partagée depuis l’annuaire du téléphone.
+            if (
+                not isinstance(value, dict)
+                or set(value) - {"name", "phone"}
+                or not all(isinstance(value.get(key, ""), str) for key in ("name", "phone"))
+                or not value.get("phone", "").strip()
+                or len(value.get("name", "")) > 100
+                or len(value["phone"]) > 30
+            ):
+                raise HTTPException(422, "Contact invalide.")
+        elif kind != "audio_base64" and (
             not isinstance(value, str) or not value.strip() or len(value) > (8000 if kind == "text" else 200)
         ):
             raise HTTPException(422, "Message ou bouton invalide.")
@@ -519,6 +553,11 @@ def _install_engine(app, config, runner, intelligence_factory=None):
             if value.startswith(("ann:", "annpreview:")):
                 raise HTTPException(422, "Les annotations se consultent dans leur page dédiée.")
             message.update(type="interactive", interactive={"button_reply": {"id": value}})
+        elif kind == "contact":
+            contact = {"phones": [{"phone": value["phone"].strip(), "type": "CELL"}]}
+            if value.get("name", "").strip():
+                contact["name"] = {"formatted_name": value["name"].strip()}
+            message.update(type="contacts", contacts=[contact])
         else:
             message.update(type="audio", audio={"id": str(uuid4().int)})
         async with session.lock:

@@ -18,3 +18,4 @@ data
 tests
 
 .admin-access.txt
+!src/bot_wumtaaba/prompts/moore/*.mp3

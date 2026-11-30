@@ -37,3 +37,23 @@ test('Production and unavailable environment retain the simulator navigation',as
  const simulator=await shell('/admin/simulator','','production');assert.equal(simulator.api.current(),'simulator');assert.equal(simulator.nav.children[5].attributes['aria-current'],'page');
  await simulator.api.refresh();assert.equal(simulator.nav.children.length,6);
 });
+
+test('WhatsApp model selectors save both chosen models only on explicit submit',async()=>{
+ const html=fs.readFileSync(path.join(root,'admin.html'),'utf8');
+ const script=html.slice(html.indexOf('function whatsappModelPanel('),html.indexOf('function models('));
+ const nodes=[],requests=[];
+ function el(tag,cls,text){const n=new Element();Object.assign(n,{tag,textContent:text});nodes.push(n);return n;}
+ const options=[{id:'antigravity/neon',label:'Neon Low'},{id:'antigravity/carbon-low',label:'Carbon Low'}];
+ const state={enabled:true,options,transcription:options[0].id,translation:options[0].id};
+ const api=async(path,init)=>{const body=JSON.parse(init.body);requests.push({path,method:init.method,body});return {...state,...body};};
+ vm.runInNewContext(script+'whatsappModelPanel(state)',{state,el,panel:t=>el('section','',t),api});
+ const [asr,mt]=nodes.filter(n=>n.tag==='select'),save=nodes.find(n=>n.tag==='button');
+ assert.deepEqual(asr.children.map(n=>n.value),options.map(o=>o.id));
+ assert.equal(save.disabled,true);
+ mt.value=options[1].id;mt.onchange();
+ assert.equal(save.disabled,false);assert.deepEqual(requests,[]);
+ await save.onclick();
+ assert.deepEqual(requests,[{path:'/admin/api/models/whatsapp',method:'POST',body:{transcription:options[0].id,translation:options[1].id}}]);
+ assert.equal(save.disabled,true);assert.equal(mt.value,options[1].id);
+ assert.ok(nodes.some(n=>n.textContent==='Réglages enregistrés pour WhatsApp.'));
+});

@@ -43,7 +43,7 @@ async def test_direct_carnet_menu(setup, command):
     assert state == {"portal": "wuumtaaba", "legacy": {}}
     assert op is None
     titles = [b["reply"]["title"] for b in replies[0]["interactive"]["action"]["buttons"]]
-    assert titles == ["Nouvel accord", "Mes accords", "Ajouter paiement"]
+    assert titles == ["Nouvel accord", "Mes accords"]
     assert "Choisis ton espace" not in str(replies)
 
 
@@ -75,8 +75,9 @@ async def test_existing_moore_drafts_still_use_translation(setup, state):
     result, replies, op = await setup.bot.handle(OWNER, message("Description mooré"), state)
     setup.api.translate.assert_awaited_once_with("Description mooré", source="moore", target="french")
     setup.intelligence.extract.assert_awaited_once_with(setup.api.translate.return_value, {})
-    assert result["legacy"]["language"] == "moore" and result["legacy"]["confirmation"]
-    assert "Écouter en mooré" in str(replies) and op is None
+    # Brouillon incomplet : le mooré relance par la voix sur le premier champ manquant.
+    assert result["legacy"]["language"] == "moore" and result["legacy"]["asking"] == "client"
+    assert op is None
 
 
 @pytest.mark.parametrize(

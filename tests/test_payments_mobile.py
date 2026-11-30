@@ -129,7 +129,9 @@ async def test_dialogue_confirmation_correction_cancellation_and_stale_button(st
     assert state == {} and op["amount"] == 5000
     commit(store, op)
     _, replies, _ = await bot.handle(OWNER, message("historique WT-ABCD1234"), {})
-    assert "5 000" in str(replies) and "60 000" in str(replies)
+    assert "Paiement : 5 000" in str(replies)
+    _, replies, _ = await bot.handle(OWNER, message("détail WT-ABCD1234"), {})
+    assert "Prix 75 000 F" in str(replies) and "reste 60 000 F" in str(replies)
     state, _, _ = await bot.handle(OWNER, button("payment:" + IDENTIFIER), {})
     state, _, _ = await bot.handle(OWNER, message("20000"), state)
     state, _, _ = await bot.handle(OWNER, button("paycancel"), state)
@@ -383,3 +385,33 @@ async def test_new_voice_correction_invalidates_previous_payment(store, media):
     _, replies, op = await bot.handle(OWNER, button("payconfirm:" + old), state)
     assert op is None and "expiré" in str(replies)
     bot.whatsapp.audio.assert_awaited_once_with("123")
+
+
+def test_agreements_list_is_alphabetical_by_family_name_and_card_shows_schedule(store):
+    from bot_wumtaaba import payments
+    from bot_wumtaaba.migrations import normalize_agreement
+
+    people = [
+        ("aaaa0001", "Moussa Sanfo", "Sanfo"),
+        ("aaaa0002", "Kaboré Aminata", "Kaboré"),
+        ("aaaa0003", "Awa", None),
+    ]
+    with store.db:
+        for identifier, client, family in people:
+            data = {"client": client, "client_family_name": family, "product": "Téléphones",
+                    "total": 60000, "paid": 15000, "client_phone": "22670123456",
+                    "installments": [
+                        {"due_date": "2000-01-07", "amount": 30000, "label": "10 téléphones"},
+                        {"due_date": "2099-01-30", "amount": 15000, "label": "le reste"}],
+                    "due_date": "2099-01-30"}
+            store.db.execute("INSERT INTO agreements(id,sender,data,created_at) VALUES(%s,%s,%s,%s)",
+                             (identifier, OWNER, json.dumps(data), 1))
+            normalize_agreement(store.db, identifier, OWNER, data, 1, 1)
+    ours = {identifier for identifier, _, _ in people}
+    names = [row["client"] for row in store.list_agreements(OWNER, limit=10) if row["id"] in ours]
+    assert names == ["Awa", "Kaboré Aminata", "Moussa Sanfo"]
+    card = str(payments.detail(store, OWNER, "aaaa0001", app_url="https://app.test/accord/{reference}"))
+    assert "*SANFO Moussa* · Téléphones" in card
+    assert "⚠️ 07/01/2000 — 30 000 F (10 téléphones)" in card
+    assert "⏳ 30/01/2099 — 15 000 F (le reste)" in card
+    assert "📞 +22670123456" in card and "https://app.test/accord/WT-AAAA0001" in card

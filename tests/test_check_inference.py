@@ -82,6 +82,7 @@ def test_auth_origin_catalog_and_status(client):
 @pytest.mark.parametrize(("selected", "translation"), [
     ("burkimbia/wav2vec-mos", "burkimbia/yaaba-4B"),
     ("antigravity/neon", "antigravity/neon"),
+    ("antigravity/carbon-low", "antigravity/carbon-low"),
 ])
 def test_mac_selection_forwards_checkpoint_without_changing_live_provider(client, selected, translation):
     browser, bridge = client

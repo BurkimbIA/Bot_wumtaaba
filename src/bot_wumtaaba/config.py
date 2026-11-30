@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -6,6 +8,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
     whatsapp_token: SecretStr = SecretStr("")
     whatsapp_phone_number_id: str = ""
+    whatsapp_agreements_flow_id: str = Field(default="", pattern=r"^[0-9]*$")
+    whatsapp_agreements_flow_mode: Literal["draft", "published"] = "draft"
     meta_app_secret: SecretStr = SecretStr("")
     webhook_verify_token: SecretStr = SecretStr("")
     gemini_api_key: SecretStr = SecretStr("")
@@ -50,6 +54,9 @@ class Settings(BaseSettings):
     admin_password: SecretStr = SecretStr("")
     admin_cookie_secure: bool = True
     support_contact: str = "L’équipe Wuumtaaba"
+    # Lien « plus de détails » vers l’app mobile, ex. https://app.example/accord/{reference}.
+    # Vide : aucun lien affiché (l’app n’a pas encore de lien profond).
+    app_agreement_url: str = ""
 
     @property
     def senders(self) -> set[str]:

@@ -102,12 +102,8 @@ def test_invalid_buttons_rejected(options):
         buttons("hello", options)
 
 
-def test_menu_has_three_working_choices():
-    assert [b["reply"]["id"] for b in menu()["interactive"]["action"]["buttons"]] == [
-        "new",
-        "list:0",
-        "payment",
-    ]
+def test_menu_hides_payment_for_now():
+    assert [b["reply"]["id"] for b in menu()["interactive"]["action"]["buttons"]] == ["new", "list:0"]
 
 
 @pytest.mark.parametrize("phone", ["+22670123456", "22670123456"])
@@ -122,3 +118,18 @@ def test_optional_phone_normalized(phone):
 def test_phone_never_invents_country(phone):
     with pytest.raises(ValidationError):
         complete(client_phone=phone)
+
+
+def test_installments_fill_remainder_and_final_date_in_code():
+    draft = Draft(
+        client="Moussa", total=60000, paid=15000,
+        installments=[
+            {"due_date": "2027-01-31", "amount": None, "label": "le reste"},
+            {"due_date": "2026-12-07", "amount": 30000, "label": "10 téléphones"},
+        ],
+    )
+    assert [i.amount for i in draft.installments] == [30000, 15000]
+    assert str(draft.due_date) == "2027-01-31" and draft.balance == 45000
+    assert "• 07/12/2026 — 30 000 F (10 téléphones)" in draft.summary()
+    # Revalidation from stored JSON is stable.
+    assert Draft.model_validate(draft.model_dump(mode="json")) == draft

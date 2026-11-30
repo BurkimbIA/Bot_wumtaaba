@@ -17,7 +17,10 @@ if TYPE_CHECKING:
     from .config import Settings
 
 
-NEON_MODEL_ID = "antigravity/neon"
+WHATSAPP_MODELS = {
+    "antigravity/neon": "Gemini 4 Neon (Low) · Antigravity via le Mac",
+    "antigravity/carbon-low": "Gemini 4 Carbon (Low) · Antigravity via le Mac",
+}
 
 
 class BurkimbIA:
@@ -37,15 +40,16 @@ class BurkimbIA:
             raise ValueError("BurkimbIA requires an HTTPS API URL without credentials or query.")
 
     async def _request(self, route: str, payload: dict) -> dict:
-        use_neon = self.s.moore_neon_enabled and (
+        use_whatsapp_model = self.s.moore_neon_enabled and (
             route == "/transcribe" or (route == "/translate" and payload["src_lang"] == "moore")
         )
-        if use_neon or (self.bridge is not None and self.bridge.provider == "mac"):
+        if use_whatsapp_model or (self.bridge is not None and self.bridge.provider == "mac"):
             if self.bridge is None:
-                raise MediaError("Le connecteur Mac pour Neon Low est indisponible.")
+                raise MediaError("Le connecteur Mac pour Antigravity est indisponible.")
             payload = dict(payload)
-            if use_neon:
-                payload["model_id"] = NEON_MODEL_ID
+            if use_whatsapp_model:
+                task = "transcription" if route == "/transcribe" else "translation"
+                payload["model_id"] = self.bridge.store.whatsapp_models()[task]
             if route == "/transcribe":
                 payload["language"] = "moore"
             result = await self.bridge.submit(route, payload)

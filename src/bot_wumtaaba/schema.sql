@@ -62,6 +62,14 @@ CREATE TABLE IF NOT EXISTS app_model_config (
     updated_at DOUBLE PRECISION NOT NULL);
 INSERT INTO app_model_config(id, provider, updated_at)
     VALUES(1, 'cloud', extract(epoch FROM now())) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS whatsapp_model_config (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    transcription TEXT NOT NULL DEFAULT 'antigravity/neon'
+        CHECK(transcription IN ('antigravity/neon', 'antigravity/carbon-low')),
+    translation TEXT NOT NULL DEFAULT 'antigravity/neon'
+        CHECK(translation IN ('antigravity/neon', 'antigravity/carbon-low')));
+INSERT INTO whatsapp_model_config(id) VALUES(1) ON CONFLICT DO NOTHING;
+
 -- The Mac connector can wait here instead of polling Fly, which lets the machine stop: it writes
 -- last_seen every few seconds and polls Fly only while wanted_until is ahead. Database clock on both sides.
 CREATE TABLE IF NOT EXISTS mac_link (

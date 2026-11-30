@@ -197,3 +197,26 @@ def test_check_uses_admin_session_and_private_assets(database):
         assert 'data-admin-sidebar' in shell
         assert '/admin/assets/admin-shell.js' in shell
         assert client.get('/admin/assets/admin-shell.js').status_code == 200
+
+
+def test_whatsapp_model_selection_is_private_atomic_and_persistent(database):
+    settings = config(database, moore_neon_enabled=True)
+    path = "/admin/api/models/whatsapp"
+    chosen = {"transcription": "antigravity/carbon-low", "translation": "antigravity/neon"}
+    with TestClient(create_app(settings, run_worker=False), base_url="https://testserver") as client:
+        assert client.get(path).status_code == 401
+        assert client.post(path, json=chosen).status_code == 401
+        client.post("/admin/login", json={"password": settings.admin_password.get_secret_value()})
+        assert client.get(path).json()["transcription"] == "antigravity/neon"
+        assert client.post(path, json=chosen, headers={"Origin": "https://evil.test"}).status_code == 403
+        assert client.post(path, json=chosen).json()["transcription"] == "antigravity/carbon-low"
+        for body in ({"translation": "antigravity/neon"}, {**chosen, "translation": []},
+                     {**chosen, "transcription": "carbon-high"}, {**chosen, "provider": "mac"}):
+            assert client.post(path, json=body).status_code == 400
+    with TestClient(create_app(settings, run_worker=False), base_url="https://testserver") as client:
+        client.post("/admin/login", json={"password": settings.admin_password.get_secret_value()})
+        status = client.get(path).json()
+        assert {key: status[key] for key in chosen} == chosen
+        assert status["enabled"] is True
+        assert {opt["id"] for opt in status["options"]} == set(chosen.values())
+        assert client.get("/admin/api/models").json()["provider"] == "cloud"

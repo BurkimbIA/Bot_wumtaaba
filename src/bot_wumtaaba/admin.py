@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.background import BackgroundTask
 
 from . import admin_data
+from .burkimbia import WHATSAPP_MODELS
 from .admin_annotations import install_admin_annotations
 from .experiments import install_experiments
 from .check_inference import install_check_inference
@@ -147,10 +148,7 @@ def install_admin(app, settings):
         authorized(request)
         return {**model_bridge(request).status(), "moore_neon_enabled": settings.moore_neon_enabled}
 
-    @router.post("/api/models")
-    async def select_models(request: Request):
-        authorized(request)
-        same_origin(request)
+    async def model_settings_json(request):
         if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
             raise HTTPException(400, "Une requête JSON est requise")
         raw = bytearray()
@@ -162,10 +160,38 @@ def install_admin(app, settings):
             body = json.loads(raw)
         except (ValueError, UnicodeError):
             raise HTTPException(400, "Requête JSON invalide") from None
+        return body
+
+    @router.post("/api/models")
+    async def select_models(request: Request):
+        authorized(request)
+        same_origin(request)
+        body = await model_settings_json(request)
         if (not isinstance(body, dict) or set(body) != {"provider"}
                 or not isinstance(body["provider"], str) or body["provider"] not in {"cloud", "mac"}):
             raise HTTPException(400, "Choisis le fournisseur cloud ou mac")
         return model_bridge(request).select(body["provider"])
+
+    def whatsapp_model_status(selection):
+        return {**selection, "enabled": settings.moore_neon_enabled,
+                "options": [{"id": key, "label": value} for key, value in WHATSAPP_MODELS.items()]}
+
+    @router.get("/api/models/whatsapp")
+    async def whatsapp_models(request: Request):
+        authorized(request)
+        return whatsapp_model_status(request.app.state.store.whatsapp_models())
+
+    @router.post("/api/models/whatsapp")
+    async def select_whatsapp_models(request: Request):
+        authorized(request)
+        same_origin(request)
+        if not settings.moore_neon_enabled:
+            raise HTTPException(409, "Le routage WhatsApp via Antigravity est désactivé.")
+        body = await model_settings_json(request)
+        if (not isinstance(body, dict) or set(body) != {"transcription", "translation"}
+                or any(not isinstance(name, str) or name not in WHATSAPP_MODELS for name in body.values())):
+            raise HTTPException(400, "Choisis un modèle compatible pour chaque étape.")
+        return whatsapp_model_status(request.app.state.store.set_whatsapp_models(**body))
 
     @router.get("/api/overview")
     async def overview(request: Request):

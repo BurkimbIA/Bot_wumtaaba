@@ -8,7 +8,7 @@
 @media(min-width:1500px){main{padding-left:55px;padding-right:55px}}@media(max-width:1100px){main{padding:28px 25px}.sidebar{width:210px;padding:30px 18px}main{margin-left:210px}.brand{font-size:20px}.stats{grid-template-columns:repeat(2,1fr)}.conversation-layout{grid-template-columns:1fr}.grid{grid-template-columns:1fr 1fr}}@media(max-width:720px){.sidebar{position:static;width:100%;padding:17px 18px}.sidebar .brand{font-size:19px}.brand-sub,.sidebar-bottom{display:none}.nav{display:flex;margin-top:19px;gap:5px;overflow:auto}.nav button{font-size:11px;white-space:nowrap;padding:10px 9px;gap:6px}.nav-icon{font-size:15px;width:auto}.nav button.active{box-shadow:inset 0 -2px #c7e4a4}main{margin:0;padding:22px 16px}.topbar{margin-bottom:23px}.topbar>span{font-size:10px}.heading{align-items:flex-start}h1{font-size:26px}.heading .button{padding:8px;font-size:11px}.stats{gap:10px}.stat{padding:17px;min-height:126px}.stat-number{font-size:26px}.grid{grid-template-columns:1fr}.panel-head{padding:17px}.conversation-layout{display:block}th,td{padding:13px 16px}.pager{padding:14px}.chart-label{font-size:9px}.admin-tag{gap:4px}.admin-tag>span:not(.avatar){display:none}}
 .bar-level-1{height:5px}.bar-level-2{height:11px}.bar-level-3{height:16px}.bar-level-4{height:21px}.bar-level-5{height:27px}.bar-level-6{height:32px}.bar-level-7{height:37px}.bar-level-8{height:43px}.bar-level-9{height:48px}.bar-level-10{height:54px}.bar-level-11{height:59px}.bar-level-12{height:64px}.bar-level-13{height:70px}.bar-level-14{height:75px}.bar-level-15{height:80px}.bar-level-16{height:86px}.bar-level-17{height:91px}.bar-level-18{height:96px}.bar-level-19{height:102px}.bar-level-20{height:107px}
 .seller-summary{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:20px 23px;cursor:pointer;background:#f0f5ee;list-style:none}.seller-summary::before{content:"▸";color:var(--green)}details[open]>.seller-summary::before{content:"▾"}.seller-summary small{display:block;color:var(--muted);font-size:11px}.seller-summary:focus-visible{outline:3px solid #64b698;outline-offset:-3px}@media(max-width:650px){.seller-summary{flex-wrap:wrap;gap:12px}.seller-summary>div:first-of-type{width:80%}}
-.models-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.model-card{padding:24px;border:1px solid var(--line);border-radius:13px;background:white}.model-card.selected{border:2px solid var(--green);padding:23px}.model-card h2{margin:14px 0 7px}.model-card .button{margin-top:20px}.model-status{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.model-status>div{display:flex;flex-direction:column;gap:5px}.models-note{margin-top:20px}@media(max-width:720px){.models-grid{grid-template-columns:1fr}}
+.models-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.model-card{padding:24px;border:1px solid var(--line);border-radius:13px;background:white}.model-card.selected{border:2px solid var(--green);padding:23px}.model-card h2{margin:14px 0 7px}.model-card .button{margin-top:20px}.model-status{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.model-status>div{display:flex;flex-direction:column;gap:5px}.models-note{margin-top:20px}.whatsapp-fields label{display:grid;gap:6px;font-weight:600}.whatsapp-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px}@media(max-width:720px){.models-grid{grid-template-columns:1fr}}
 .nav .check-link{display:flex;align-items:center;gap:10px;padding:13px 15px;color:inherit;text-decoration:none;font-size:13px;border-radius:9px}.nav .check-link:hover{background:#ffffff15}@media(max-width:720px){.nav .check-link{font-size:11px;white-space:nowrap;padding:10px 9px}}
 .check-cta{display:inline-flex;align-items:center;padding:10px 14px;border-radius:9px;background:#e8f2ed;border:1px solid #98b5a6;color:var(--green);font-size:12px;font-weight:650;text-decoration:none;white-space:nowrap}.check-cta:hover{background:#d5e9dc}.topbar{flex-wrap:wrap}.nav .check-link{border:1px solid #ffffff40;background:#ffffff0d}
 </style>
@@ -66,7 +66,52 @@ function reminders(data){const p=panel();p.append(data.items.length?table(['Acco
 function conversations(data){const layout=el('div','conversation-layout'),list=panel('Contacts'),detail=panel('Fil de conversation');detail.id='conversation-detail';if(!data.items.length)list.append(empty('Aucune conversation ne correspond à votre recherche.'));data.items.forEach(c=>{const b=el('button','conversation-item'+(activePhone===c.id?' selected':''));b.append(el('strong','','+'+c.id),el('small','conversation-preview',c.last_text||(c.message_count?'Message multimédia':'Aucun échange')),el('small','',`${amount(c.message_count)} messages · ${date(c.last_inbound_at,true)}`));b.onclick=()=>{activePhone=c.id;layout.querySelectorAll('.conversation-item').forEach(n=>n.classList.remove('selected'));b.classList.add('selected');loadConversation(c.id)};list.append(b)});list.append(paginator(data));detail.append(empty('Sélectionnez un contact pour consulter ses échanges.'));layout.append(list,detail);content.append(layout);if(activePhone&&data.items.some(c=>c.id===activePhone))loadConversation(activePhone)}
 async function loadConversation(phone){const id=++detailId,p=$('conversation-detail');p.replaceChildren(el('div','loading','Chargement des échanges…'));try{const data=await api('/admin/api/conversations/'+encodeURIComponent(phone));if(id!==detailId||view!=='conversations')return;const h=el('div','panel-head');h.append(el('h2','','+'+(data.phone||phone)));p.replaceChildren(h);if(data.truncated)p.append(el('p','notice','Les 200 échanges les plus récents sont affichés.'));if(!data.messages.length){p.append(empty('Aucun message archivé.'));return}const thread=el('div','thread');data.messages.forEach(m=>{const out=['outbound','out'].includes(m.direction),b=el('article','message'+(out?' outbound':''));b.append(el('div','message-meta',`${out?'Wuumtaaba':'Client'} · ${date(m.occurred_at,true)}`));const media=m.media||{},text=m.text||media.transcript;b.append(el('div','message-text',text|| (m.type==='audio'?'Message vocal':'Message '+(m.type||'multimédia'))));if(media.transcript&&m.text&&media.transcript!==m.text)b.append(el('div','message-text','Transcription : '+media.transcript));if(media.available){const a=el('audio');a.controls=true;a.preload='none';a.src='/admin/api/media/'+encodeURIComponent(m.id);a.setAttribute('aria-label','Écouter le message vocal');b.append(a)}else if(m.type==='audio')b.append(el('div','message-status','Fichier audio indisponible'));b.append(el('div','message-status',statuses[m.status]||m.status||''));thread.append(b)});p.append(thread)}catch(e){if(e.message!=='SESSION'&&id===detailId)p.replaceChildren(empty(e.message))}}
 
-function models(data){
+function whatsappModelPanel(settings){
+ const section=panel('Modèles du bot WhatsApp'),body=el('div','panel-body');
+ const fields=el('div','models-grid whatsapp-fields'),selects={};
+ const save=el('button','button primary','Enregistrer pour WhatsApp'),feedback=el('span');
+ feedback.setAttribute('role','status');
+ body.append(el('p','subtitle',settings.enabled
+  ? 'Ces réglages s’appliquent aux prochains vocaux en mooré reçus sur WhatsApp, via Antigravity sur le Mac.'
+  : 'Le routage Antigravity du bot WhatsApp est désactivé.'));
+ for(const [task,label] of [['transcription','Transcription du vocal mooré'],['translation','Traduction mooré → français']]){
+  const field=el('label','',label),select=el('select','field');
+  select.id='whatsapp-'+task;
+  for(const option of settings.options){
+   const item=el('option','',option.label);item.value=option.id;select.append(item);
+  }
+  select.value=settings[task];select.disabled=!settings.enabled;
+  select.onchange=()=>{feedback.textContent='';updateButton();};
+  field.append(select);fields.append(field);selects[task]=select;
+ }
+ function updateButton(){
+  save.disabled=!settings.enabled||Object.keys(selects).every(task=>selects[task].value===settings[task]);
+ }
+ save.onclick=async()=>{
+  save.disabled=true;for(const select of Object.values(selects))select.disabled=true;
+  feedback.textContent='Enregistrement…';
+  try{
+   const saved=await api('/admin/api/models/whatsapp',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({transcription:selects.transcription.value,translation:selects.translation.value})
+   });
+   settings=saved;
+   for(const task of Object.keys(selects))selects[task].value=saved[task];
+   feedback.textContent='Réglages enregistrés pour WhatsApp.';
+  }catch(err){
+   if(err.message!=='SESSION')feedback.textContent='Échec de l’enregistrement. Vous pouvez réessayer.';
+  }finally{
+   for(const select of Object.values(selects))select.disabled=!settings.enabled;
+   updateButton();
+  }
+ };
+ updateButton();
+ const actions=el('div','whatsapp-actions');actions.append(save,feedback);
+ body.append(fields,actions);section.append(body);return section;
+}
+
+function models([data,whatsapp]){
+ content.append(whatsappModelPanel(whatsapp));
  const current=data.provider==='mac'?'Mac local':'Cloud BurkimbIA',macAvailable=data.mac_online===true&&data.configured===true;
  const status=panel('Configuration actuelle'),body=el('div','panel-body');
  const row=el('div','model-status');row.append(primary(current,data.moore_neon_enabled?'Mode pour les autres services BurkimbIA':'Mode actif pour les prochaines demandes'),el('span','badge '+(macAvailable?'good':'wait'),macAvailable?'Mac en ligne':data.configured?'Mac hors ligne':'Mac à configurer'));
@@ -88,8 +133,9 @@ function models(data){
   };
   card.append(label,el('h2','',title),el('p','subtitle',description),button);choices.append(card);
  }
+ content.append(choices,error);
  const check=panel('Routage des essais Check');const cb=el('div','panel-body');cb.append(el('p','subtitle','Mac : modèles locaux via le connecteur. RunPod direct : transcription Whisper uniquement. Les choix de Check ne changent pas le routage du bot.'),Object.assign(el('a','button','Ouvrir Wumtaaba Check'),{href:'/admin/check'}));check.append(cb);content.append(check);
- content.append(choices,error,el('p','subtitle models-note',data.moore_neon_enabled?'Neon Low transcrit les vocaux mooré et les traduit en français via Antigravity sur le Mac. Le choix ci-dessus pilote les autres services BurkimbIA.':'Ce choix s’applique aux services BurkimbIA et à la transcription, à la traduction et à la lecture en mooré des accords Wuumtaaba. L’extraction du brouillon français et la voix française utilisent Gemini.'));
+
 }
 
 async function load(preserveSearch=false){
@@ -100,7 +146,8 @@ async function load(preserveSearch=false){
  try{
   let data;
   if(view==='agreements')data=await Promise.all([api('/admin/api/overview'),api(`/admin/api/agreement-sellers?page=${page}&q=${encodeURIComponent(query)}`),api('/admin/api/reminders?page=1')]);
-  else data=await api(view==='models'?'/admin/api/models':`/admin/api/${view}?page=${page}&q=${encodeURIComponent(query)}`);
+  else if(view==='models')data=await Promise.all([api('/admin/api/models'),api('/admin/api/models/whatsapp')]);
+  else data=await api(`/admin/api/${view}?page=${page}&q=${encodeURIComponent(query)}`);
   if(id!==requestId)return;if(new URLSearchParams(location.search).get('next')==='check'){location.replace('/admin/check');return;}
   $('login').hidden=true;$('app').hidden=false;content.replaceChildren();window.AdminShell?.refresh();
   if(view==='agreements'){

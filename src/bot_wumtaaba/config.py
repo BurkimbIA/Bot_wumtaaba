@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     runpod_transcription_endpoint_id: str = ""
     runpod_speech_endpoint_id: str = ""
     runpod_timeout_seconds: int = Field(default=330, ge=5, le=600)
+    moore_neon_enabled: bool = False
     mac_bridge_api_key: SecretStr = SecretStr("")
     burkimbia_yaaba_enabled: bool = False
     graph_version: str = "v25.0"

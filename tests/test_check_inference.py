@@ -58,6 +58,8 @@ def test_auth_origin_catalog_and_status(client):
     assert result.status_code == 200
     assert result.json()["availability_verified"] is False
     assert any(item["id"] == "burkimbia/wav2vec-mos" for item in result.json()["transcription"])
+    for task in ("transcription", "translation"):
+        assert any(item["id"] == "antigravity/neon" for item in result.json()[task])
     assert result.json()["cloud_transcription"][0]["id"] == "bia-transcription-v1"
     assert result.json()["cloud_transcription"][0]["available"] is True
     assert result.json()["cloud_translation"] == []
@@ -77,9 +79,12 @@ def test_auth_origin_catalog_and_status(client):
     bridge.submit.assert_not_awaited()
 
 
-def test_mac_selection_forwards_checkpoint_without_changing_live_provider(client):
+@pytest.mark.parametrize(("selected", "translation"), [
+    ("burkimbia/wav2vec-mos", "burkimbia/yaaba-4B"),
+    ("antigravity/neon", "antigravity/neon"),
+])
+def test_mac_selection_forwards_checkpoint_without_changing_live_provider(client, selected, translation):
     browser, bridge = client
-    selected = "burkimbia/wav2vec-mos"
     response = browser.post(
         "/admin/api/check/run/mac/transcribe",
         json={
@@ -100,11 +105,12 @@ def test_mac_selection_forwards_checkpoint_without_changing_live_provider(client
         json={
             "text": "Laafi",
             "source": "moore",
-            "model_id": "burkimbia/yaaba-4B",
+            "model_id": translation,
         },
         headers=HEADERS,
     )
     assert response.json()["text"] == "Bonjour"
+    assert bridge.submit.call_args.args[1]["model_id"] == translation
     assert bridge.submit.call_args.args[1]["src_lang"] == "moore"
     assert bridge.submit.call_args.args[1]["tgt_lang"] == "french"
 

@@ -277,8 +277,11 @@ def test_public_installer_is_authenticated_and_origin_guarded(environment):
         assert client.get("/admin/api/simulator/audio/missing/missing", headers=auth).status_code == 410
 
 
-@pytest.mark.parametrize("environment", ["development", "production"])
-def test_native_runner_uses_selected_checkpoint_through_request_context(environment):
+@pytest.mark.parametrize(("environment", "asr_model", "mt_model"), [
+    ("development", "burkimbia/BIA-WHISPER-LARGE-SACHI_V2", "burkimbia/BIA-NLLB-600M-10E-CD-CRCL"),
+    ("production", "antigravity/neon", "antigravity/neon"),
+])
+def test_native_runner_uses_selected_checkpoint_through_request_context(environment, asr_model, mt_model):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
     from fastapi import APIRouter
@@ -304,18 +307,18 @@ def test_native_runner_uses_selected_checkpoint_through_request_context(environm
             audio_base64=wav(),
             mime="audio/wav",
             provider="mac",
-            transcription_model="burkimbia/BIA-WHISPER-LARGE-SACHI_V2",
-            translation_model="burkimbia/BIA-NLLB-600M-10E-CD-CRCL",
+            transcription_model=asr_model,
+            translation_model=mt_model,
         )
         assert result["draft"]["client"] == "Awa"
         assert len(app.state.model_bridge.submit.call_args_list) == 2
         assert (
             app.state.model_bridge.submit.call_args_list[0].args[1]["model_id"]
-            == "burkimbia/BIA-WHISPER-LARGE-SACHI_V2"
+            == asr_model
         )
         assert (
             app.state.model_bridge.submit.call_args_list[1].args[1]["model_id"]
-            == "burkimbia/BIA-NLLB-600M-10E-CD-CRCL"
+            == mt_model
         )
 
 

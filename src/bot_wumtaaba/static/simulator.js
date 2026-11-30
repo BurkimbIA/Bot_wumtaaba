@@ -93,9 +93,26 @@ $('reuse-audio').onclick=()=>{if(!lastAudio||busy||recording)return;selectAudio(
 $('audio-file').onchange=()=>{const file=$('audio-file').files?.[0];if(!file)return;if(!file.size||file.size>7*1024*1024){showError('Choisissez un audio non vide de 7 Mo maximum.');$('audio-file').value='';return;}if(file.type&&!file.type.startsWith('audio/')){showError('Choisissez un fichier audio.');return;}hideError();selectAudio(file,file.name);$('record-status').textContent='Audio prêt. Son envoi utilise les modèles sélectionnés.';};
 document.querySelectorAll('[data-command]').forEach(button=>{button.onclick=()=>sendTurn({text:button.dataset.command},button.dataset.command);});
 $('reset-session').onclick=async()=>{if(busy||recording||!sessionId)return;setBusy(true);hideError();try{const result=await post('/admin/api/simulator/reset',{session_id:sessionId});$('chat').replaceChildren();$('stages').replaceChildren();stageCount=0;outgoingUrls.splice(0).forEach(url=>URL.revokeObjectURL(url));clearPendingAudio();lastAudio=null;$('message').value='';showSession(result);$('chat-status').textContent='Nouvel essai prêt.';}catch(error){showError(error.message);}finally{setBusy(false);}};
-function fillModels(id,items){const select=$(id),old=select.value;select.replaceChildren();for(const value of items){const option=node('option','',value.label+(value.available?'':' · non installé'));option.value=value.id;option.disabled=!value.available;select.append(option);}select.value=items.some(x=>x.id===old&&x.available)?old:(items.find(x=>x.default&&x.available)||items.find(x=>x.available))?.id||'';}
-function updateModels(){if($('provider').value==='cloud'){fillModels('transcription-model',[{id:'bia-transcription-v1',label:'Whisper BurkimbIA · Cloud',available:true}]);fillModels('mo-fr-model',[{id:'bia-translation-v1-fast',label:'NLLB 600M · Cloud',available:true},{id:'bia-translation-v2',label:'Mistral 7B · Cloud',available:true}]);$('models-note').textContent='Les appels cloud utilisent les services configurés et peuvent être facturés.';}else{fillModels('transcription-model',catalog?.transcription||[]);fillModels('mo-fr-model',catalog?.translation||[]);$('models-note').textContent='Le prochain vocal mooré utilise ces modèles. Le français est traité par Gemini, comme dans WhatsApp. Aucun modèle n’est téléchargé automatiquement.';}}
+function fillModels(id,items,preferred){const select=$(id),old=select.value;select.replaceChildren();for(const value of items){const option=node('option','',value.label+(value.available?'':' · non installé'));option.value=value.id;option.disabled=!value.available;select.append(option);}select.value=items.some(x=>x.id===old&&x.available)?old:(items.find(x=>x.id===preferred&&x.available)||items.find(x=>x.default&&x.available)||items.find(x=>x.available))?.id||'';}
+function updateModelNote(){
+ const selected=currentModels();
+ if(selected.provider==='cloud')$('models-note').textContent='Les appels cloud utilisent les services configurés et peuvent être facturés.';
+ else if([selected.transcription_model,selected.translation_model].some(id=>id?.startsWith('antigravity/')))$('models-note').textContent='Les étapes confiées à Neon Low passent par le Mac connecté et utilisent Google Antigravity.';
+ else $('models-note').textContent='Le prochain vocal mooré utilise ces modèles. Le français est traité par Gemini, comme dans WhatsApp. Aucun modèle n’est téléchargé automatiquement.';
+}
+function updateModels(){
+ if($('provider').value==='cloud'){
+  fillModels('transcription-model',[{id:'bia-transcription-v1',label:'Whisper BurkimbIA · Cloud',available:true}]);
+  fillModels('mo-fr-model',[{id:'bia-translation-v1-fast',label:'NLLB 600M · Cloud',available:true},{id:'bia-translation-v2',label:'Mistral 7B · Cloud',available:true}]);
+ }else{
+  fillModels('transcription-model',catalog?.transcription||[],'antigravity/neon');
+  fillModels('mo-fr-model',catalog?.translation||[],'antigravity/neon');
+ }
+ updateModelNote();
+}
 $('provider').onchange=updateModels;
+$('transcription-model').onchange=updateModelNote;
+$('mo-fr-model').onchange=updateModelNote;
 async function initialize(){setBusy(true);hideError();try{showSession(await post('/admin/api/simulator/session',{}));$('chat-status').textContent='Choisissez une action ou écrivez votre message.';}catch(error){showError(error.message);$('chat-status').textContent='Conversation indisponible.';}finally{setBusy(false);}}
 async function loadModels(){try{const response=await fetch('/admin/api/check/models');if(!response.ok)throw Error();catalog=await response.json();updateModels();}catch{$('models-note').textContent='Catalogue indisponible. Rechargez la page pour choisir les modèles du Mac connecté.';}}
 async function availability(){try{const response=await fetch('/admin/api/check/status');if(!response.ok)throw Error();const data=await response.json();$('availability').textContent='Mac '+(data.mac?.status==='ok'?'en ligne':'hors ligne')+' · Cloud '+(data.cloud_configured?'configuré':'non configuré');}catch{$('availability').textContent='État des modèles indisponible.';}}

@@ -145,7 +145,7 @@ def install_admin(app, settings):
     @router.get("/api/models")
     async def models(request: Request):
         authorized(request)
-        return model_bridge(request).status()
+        return {**model_bridge(request).status(), "moore_neon_enabled": settings.moore_neon_enabled}
 
     @router.post("/api/models")
     async def select_models(request: Request):

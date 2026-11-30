@@ -4,7 +4,8 @@ Le bot ne contacte pas le client : il propose un bouton-lien wa.me qui ouvre la 
 du commerçant avec son client, la copie déjà écrite. Le commerçant n’a plus qu’à envoyer.
 """
 
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from urllib.parse import quote
 
 from .domain import Draft
@@ -18,12 +19,12 @@ def _money(value: int) -> str:
     return f"{value:,}".replace(",", " ") + " F CFA"
 
 
-def client_copy(data: dict, reference: str, made_on: date) -> str:
-    """Récapitulatif clair des éléments convenus ; ce qui est inconnu n’est pas écrit."""
-    draft = Draft.model_validate({key: data.get(key) for key in Draft.model_fields if key in data})
-    first_name = (draft.client or "").strip()
-    lines = [f"Bonjour {first_name}," if first_name else "Bonjour,", ""]
-    lines.append(f"Voici le récapitulatif de notre accord du {made_on.strftime('%d/%m/%Y')} :")
+def _draft(data: dict) -> Draft:
+    return Draft.model_validate({key: data.get(key) for key in Draft.model_fields if key in data})
+
+
+def _terms(draft: Draft) -> list[str]:
+    """Conditions convenues, une ligne par élément connu."""
     terms = []
     if draft.product:
         terms.append(f"• Objet : {draft.product}")
@@ -44,7 +45,16 @@ def client_copy(data: dict, reference: str, made_on: date) -> str:
     if not terms and draft.key_points:
         # Simple note sans montant : le résumé tient lieu de récapitulatif.
         terms.append(f"• {draft.key_points}")
-    lines += terms
+    return terms
+
+
+def client_copy(data: dict, reference: str, made_on: date) -> str:
+    """Récapitulatif clair des éléments convenus ; ce qui est inconnu n’est pas écrit."""
+    draft = _draft(data)
+    first_name = (draft.client or "").strip()
+    lines = [f"Bonjour {first_name}," if first_name else "Bonjour,", ""]
+    lines.append(f"Voici le récapitulatif de notre accord du {made_on.strftime('%d/%m/%Y')} :")
+    lines += _terms(draft)
     lines += [
         "",
         f"Référence : {reference}",
@@ -55,12 +65,39 @@ def client_copy(data: dict, reference: str, made_on: date) -> str:
     return "\n".join(lines)
 
 
-def send_to_client_button(data: dict, reference: str, made_on: date) -> dict | None:
+def update_copy(data: dict, reference: str, payment: int | None, changed: bool) -> str:
+    """Message après une mise à jour : versement reçu, solde, et nouvelles conditions si elles ont changé."""
+    draft = _draft(data)
+    first_name = (draft.client or "").strip()
+    lines = [f"Bonjour {first_name}," if first_name else "Bonjour,", ""]
+    if payment:
+        lines.append(f"J’ai bien reçu votre paiement de {_money(payment)}. Merci !")
+        if draft.balance == 0:
+            lines.append("Tout est réglé pour notre accord.")
+        elif draft.balance is not None:
+            lines.append(f"Il reste {_money(draft.balance)} à payer.")
+            today = datetime.now(ZoneInfo("Africa/Ouagadougou")).date()
+            upcoming = [i for i in draft.installments if i.due_date and i.due_date >= today]
+            if upcoming:
+                lines.append(f"Prochaine échéance : {upcoming[0].due_date.strftime('%d/%m/%Y')}.")
+            elif draft.due_date:
+                lines.append(f"Date de paiement prévue : {draft.due_date.strftime('%d/%m/%Y')}.")
+    if changed and not (payment and draft.balance == 0):
+        if payment:
+            lines.append("")
+        lines += ["Voici notre accord mis à jour :"] + _terms(draft)
+    lines += ["", f"Référence : {reference}", "", "Accord noté avec Wuumtaaba."]
+    return "\n".join(lines)
+
+
+def send_to_client_button(data: dict, reference: str, made_on: date, message: str | None = None,
+                          intro: str | None = None) -> dict | None:
     """Message WhatsApp avec un bouton-lien qui ouvre la discussion avec le client ; None sans numéro."""
     phone = (data.get("client_phone") or "").lstrip("+")
     if not phone.isdigit():
         return None
-    url = f"https://wa.me/{phone}?text=" + quote(client_copy(data, reference, made_on), safe="")
+    body = message or client_copy(data, reference, made_on)
+    url = f"https://wa.me/{phone}?text=" + quote(body, safe="")
     if len(url) > MAX_URL:
         # Échéancier très long : la copie garde les montants et renvoie au détail pour les dates.
         shorter = {**data, "installments": []}
@@ -72,7 +109,7 @@ def send_to_client_button(data: dict, reference: str, made_on: date) -> dict | N
         "interactive": {
             "type": "cta_url",
             "body": {
-                "text": "📤 Envoie une copie de l’accord à ton client. Le bouton ouvre votre "
+                "text": intro or "📤 Envoie une copie de l’accord à ton client. Le bouton ouvre votre "
                 "discussion avec le message déjà écrit : il te reste à appuyer sur Envoyer."
             },
             "action": {"name": "cta_url", "parameters": {"display_text": "Envoyer au client", "url": url}},

@@ -4,11 +4,14 @@ import json
 import re
 import threading
 import time
+from datetime import datetime
 from importlib.resources import files
+from zoneinfo import ZoneInfo
 
 import psycopg
 from psycopg import sql
 
+from .domain import Draft
 from .migrations import contact, log_message, normalize_agreement
 from .mobile import apply_mobile_operation
 from .annotation_store import apply_annotation_operation
@@ -227,6 +230,8 @@ class Store:
                 apply_mobile_operation(self.db, sender, agreement)
             elif agreement and agreement.get("_operation") == "payment":
                 self._apply_payment(sender, agreement, message_id)
+            elif agreement and agreement.get("_operation") == "agreement_update":
+                self._update_agreement(sender, agreement, message_id)
             elif agreement:
                 self.db.execute(
                     "INSERT INTO agreements(id,sender,data,created_at) VALUES(%s,%s,%s,%s)",
@@ -587,6 +592,46 @@ class Store:
             self.db.execute("UPDATE messages SET payload=%s,text=%s WHERE outbox_id=%s",
                             (json.dumps(payload), payload.get("text", {}).get("body"), reminder["outbox_id"]))
         self._audit("payment_recorded", row["id"], {"payment_id": operation["id"], "amount": amount, "paid": paid, "sender": sender})
+
+    def _update_agreement(self, sender, operation, source_message_id=None):
+        """Mise à jour confirmée d’un accord : données, versement, échéances et rappels, ensemble.
+
+        L’appelant tient la transaction. L’état d’avant reste dans le journal d’audit.
+        """
+        self.db.execute("SELECT pg_advisory_xact_lock(hashtext('wuumtaaba:payments'))")
+        row = self.get_agreement(sender, operation["agreement_id"])
+        if row is None or Draft.of(row).model_dump(mode="json") != operation["before"]:
+            raise ValueError("Accord modifié : préparer une nouvelle mise à jour")
+        after = Draft.model_validate(operation["after"])
+        old_paid, new_paid = row["paid"] or 0, after.paid or 0
+        if after.question() or new_paid < old_paid:
+            raise ValueError("Mise à jour invalide")
+        identifier, now = row["id"], time.time()
+        stored = json.loads(self.db.execute("SELECT data FROM agreements WHERE id=%s", (identifier,)).fetchone()[0])
+        data = {**stored, **after.model_dump(mode="json")}
+        self.db.execute("UPDATE agreements SET data=%s WHERE id=%s", (json.dumps(data), identifier))
+        if new_paid > old_paid:
+            self.db.execute("INSERT INTO payments VALUES(%s,%s,%s,%s,%s,%s,%s)", (
+                operation["id"], identifier, new_paid - old_paid, "payment", sender, source_message_id, now))
+        # Les rappels pas encore partis sont recalculés à partir des nouvelles échéances.
+        self.db.execute(
+            "DELETE FROM reminders WHERE event_id=%s AND outbox_id IS NULL "
+            "AND status IN('pending','pending_consent','stopped','blocked_template')", (identifier,))
+        if after.due_date:
+            due = datetime(after.due_date.year, after.due_date.month, after.due_date.day, 9,
+                           tzinfo=ZoneInfo("Africa/Ouagadougou"))
+            self.db.execute("UPDATE calendar_events SET starts_at=%s,customer_phone=%s WHERE agreement_id=%s",
+                            (due.timestamp(), after.client_phone, identifier))
+        normalize_agreement(self.db, identifier, sender, data, row["created_at"], now)
+        if after.total is not None and new_paid >= after.total:
+            self.db.execute("UPDATE calendar_events SET status='settled' WHERE agreement_id=%s", (identifier,))
+            self.db.execute("UPDATE reminders SET status='cancelled' WHERE event_id=%s AND status IN('pending','pending_consent','blocked_template','queued','stopped')", (identifier,))
+        else:
+            self.db.execute("UPDATE calendar_events SET status='open' WHERE agreement_id=%s AND status IN('settled','paid')", (identifier,))
+            self._resume_future_reminders(event_id=identifier)
+        self._audit("agreement_updated", identifier, {
+            "operation_id": operation["id"], "before": operation["before"], "after": after.model_dump(mode="json"),
+            "payment": (new_paid - old_paid) or None, "sender": sender})
 
     def settle_agreement(self, sender, reference):
         from uuid import uuid4

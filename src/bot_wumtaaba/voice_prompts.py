@@ -31,6 +31,12 @@ PROMPTS = {
         "✅ Vérifie puis enregistre",
     ),
     "saved": ("L’accord est enregistré.", "✅ Accord enregistré"),
+    # Pas encore enregistré en mooré : sans fichier, la phrase part en texte.
+    "update": (
+        "Dis ce qui a changé : un paiement reçu, une nouvelle date, un prix, un détail. "
+        "Envoie un vocal ou écris-le.",
+        "✏️ Dis ce qui a changé",
+    ),
 }
 
 # Une seule relance, pour identifier le client : nom et numéro écrits ensemble, ou fiche

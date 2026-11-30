@@ -15,7 +15,7 @@ from .clients import MediaError
 from .domain import Draft, buttons, chunks, display_name, menu, money_line, text
 from .media import archive_audio, join_voice_parts
 from .mobile import pairing_operation
-from .client_copy import send_to_client_button
+from .client_copy import send_to_client_button, update_copy
 from .voice_prompts import FIELD_PROMPTS, PROMPTS, caption, missing_field, prompt_audio, split_name_and_phone
 
 
@@ -169,6 +169,12 @@ class Conversation:
                 [text("Tous tes accès à l’application ont été déconnectés.")],
                 {"_operation": "mobile_revoke"},
             )
+        if state.get("mode") == "update" and action.startswith(("detail:", "history:", "list:")):
+            # Quitter vers une fiche ou la liste abandonne la mise à jour en cours.
+            state = {}
+        update_result = await self._update_action(sender, action, state)
+        if update_result is not None:
+            return update_result
         payment_result = payments.handle(
             self.store, sender, state, command, action,
             app_url=getattr(self.settings, "app_agreement_url", ""),
@@ -424,7 +430,9 @@ class Conversation:
                 )
             state.pop("pending_audio", None)
             state.pop("confirmation", None)
-            language = state.get("language", "french") if state.get("mode") == "draft" else "french"
+            language = (
+                state.get("language", "french") if state.get("mode") in {"draft", "update"} else "french"
+            )
             pending = {
                 "id": media_id,
                 "message_id": message.get("id") or uuid4().hex,
@@ -479,7 +487,7 @@ class Conversation:
             state.pop("pending_audio", None)
             # En mooré, la transcription et la traduction restent internes (archivées, non affichées).
             # Dans un brouillon, la transcription reste interne (archivée, non affichée).
-            prefix = [] if state.get("mode") == "draft" else chunks(
+            prefix = [] if state.get("mode") in {"draft", "update"} else chunks(
                 (
                     "🎙️ *Transcription mooré — BurkimbIA*\n"
                     if language == "moore"
@@ -493,6 +501,8 @@ class Conversation:
                     self.store, sender, state, transcript
                 )
                 return new_state, prefix + replies, operation
+            if state.get("mode") == "update":
+                return await self._update_from(transcript, state, prefix, sender, pending["message_id"])
             if state.get("mode") != "draft":
                 return state, prefix + [customer_help if customer_only else menu()], None
             if language == "moore":
@@ -517,6 +527,8 @@ class Conversation:
                     )
                 return await self._extract(french, state, prefix, message, sender)
             return await self._extract(transcript, state, prefix, message, sender)
+        if body and state.get("mode") == "update":
+            return await self._update_from(body, state, [], sender)
         if body and state.get("mode") == "draft":
             state.pop("pending_audio", None)
             state.pop("confirmation", None)
@@ -578,6 +590,169 @@ class Conversation:
                 draft = Draft.model_validate({**draft.model_dump(mode="json"), "client_phone": number})
         state["draft"] = draft.model_dump(mode="json")
         return await self._next(draft, state, replies, message or {})
+
+    async def _update_action(self, sender, action, state):
+        """Boutons de la mise à jour d’un accord enregistré ; None si l’action n’en relève pas."""
+        if action.startswith("update:"):
+            row = self.store.get_agreement(sender, action.partition(":")[2])
+            if row is None:
+                return {}, [text("Accord introuvable dans ton carnet.")], None
+            new_state = {
+                "mode": "update",
+                "agreement_id": row["id"],
+                "language": row.get("language") or "french",
+                "before": Draft.of(row).model_dump(mode="json"),
+            }
+            voice = await self._voice("update", new_state)
+            name = display_name(row.get("client"), row.get("client_family_name"))
+            ask = f"*{name}* · {row['reference']}\n" + voice[-1]["text"]["body"]
+            return new_state, voice[:-1] + [buttons(ask, [("upcancel", "Annuler")])], None
+        if action == "upcancel":
+            identifier = state.get("agreement_id") if state.get("mode") == "update" else None
+            app_url = getattr(self.settings, "app_agreement_url", "")
+            replies = payments.detail(self.store, sender, identifier, app_url=app_url) if identifier else [menu()]
+            return {}, [text("Mise à jour annulée. Rien n’a été modifié.")] + replies, None
+        if not action.startswith("upconfirm:"):
+            return None
+        pending = state.get("update") if state.get("mode") == "update" else None
+        if not pending or action != "upconfirm:" + pending["token"]:
+            return state, [text("Cette mise à jour a expiré. Utilise le dernier résumé reçu.")], None
+        row = self.store.get_agreement(sender, state["agreement_id"])
+        if row is None or Draft.of(row).model_dump(mode="json") != state["before"]:
+            return (
+                {},
+                [text("L’accord a changé entre-temps. Recommence avec « Mettre à jour ». Rien n’a été modifié.")],
+                None,
+            )
+        before, after = Draft.model_validate(state["before"]), Draft.model_validate(pending["after"])
+        received = (after.paid or 0) - (before.paid or 0) or None
+        changed = any(
+            getattr(before, field) != getattr(after, field)
+            for field in Draft.model_fields
+            if field not in {"paid", "remaining", "key_points"}
+        )
+        operation = {
+            "_operation": "agreement_update",
+            "id": pending["token"],
+            "agreement_id": row["id"],
+            "before": state["before"],
+            "after": pending["after"],
+        }
+        updated = {**row, **pending["after"]}
+        share = None
+        if received or changed:
+            made_on = datetime.fromtimestamp(row["created_at"], ZoneInfo("Africa/Ouagadougou")).date()
+            share = send_to_client_button(
+                updated,
+                row["reference"],
+                made_on,
+                message=update_copy(updated, row["reference"], received, changed),
+                intro="📤 Préviens ton client : le message est déjà écrit, il te reste à appuyer sur Envoyer.",
+            )
+        voice = (await self._voice("saved", state))[:1] if state.get("language") == "moore" else []
+        return (
+            {},
+            voice
+            + [text(f"✅ Accord mis à jour · {row['reference']}")]
+            + ([share] if share else [])
+            + [buttons("Que souhaites-tu faire ?", [("detail:" + row["id"], "Voir l’accord"), ("list:0", "Mes accords")])],
+            operation,
+        )
+
+    async def _update_from(self, body, state, replies, sender, message_id=None):
+        """Vocal ou message décrivant ce qui a changé -> aperçu « avant → après » à confirmer."""
+        if state.get("language") == "moore":
+            try:
+                body = await translate_all(self.burkimbia, body, "moore", "french")
+                if message_id:
+                    self.store.record_media(
+                        message_id, metadata={"translation_french": body, "status": "translated"}
+                    )
+            except (MediaError, ValueError, httpx.HTTPError) as error:
+                message = str(error) if isinstance(error, MediaError) else "La traduction n’a pas abouti."
+                return state, replies + [text(message + " Rien n’a été modifié.")], None
+        before = Draft.model_validate(state["before"])
+        # Plusieurs vocaux à la suite s’additionnent jusqu’à la confirmation.
+        current = Draft.model_validate(state["update"]["after"]) if state.get("update") else before
+        try:
+            draft, payment = await self.intelligence.extract_update(body, current.model_dump(mode="json"))
+        except MediaError as error:
+            return state, replies + [text(str(error))], None
+        except (ValueError, httpx.HTTPError):
+            return (
+                state,
+                replies + [text("Je n’ai pas compris cette mise à jour. Redis ce qui a changé. Rien n’a été modifié.")],
+                None,
+            )
+        data = draft.model_dump(mode="json")
+        # Gemini n’invente pas d’indicatif : un numéro local dicté est reconnu par le code.
+        number = phone_in_story(body, sender)
+        if number and number != current.client_phone:
+            data["client_phone"] = number
+        elif not draft.client_phone:
+            data["client_phone"] = current.client_phone
+        if payment:
+            data["paid"] = (draft.paid or 0) + payment
+            if draft.total is None and draft.remaining is not None:
+                data["remaining"] = max(0, draft.remaining - payment)
+        try:
+            after = Draft.model_validate(data)
+        except ValueError:
+            return state, replies + [text("Je n’ai pas compris cette mise à jour. Redis ce qui a changé.")], None
+        if after.question():
+            return state, replies + await self._voice("paid_exceeds", state), None
+        if (after.paid or 0) < (before.paid or 0):
+            return (
+                state,
+                replies + [text("Une mise à jour ne peut pas diminuer le montant déjà payé. Redis ce qui a changé.")],
+                None,
+            )
+        lines = self._changes(before, after)
+        if not lines:
+            state.pop("update", None)
+            return (
+                state,
+                replies + [buttons("Je n’ai rien trouvé à changer. Redis ce qui a changé.", [("upcancel", "Annuler")])],
+                None,
+            )
+        token = uuid4().hex
+        state["update"] = {"token": token, "after": after.model_dump(mode="json")}
+        intro = (await self._voice("review", state))[:-1] if state.get("language") == "moore" else []
+        options = [("upconfirm:" + token, "✅ Enregistrer"), ("upcancel", "Annuler")]
+        return state, replies + intro + [buttons("\n".join(lines)[:1024], options)], None
+
+    @staticmethod
+    def _changes(before, after):
+        """Ce qui change, en « avant → après » ; rien d’inchangé n’est affiché."""
+        def amount(value):
+            return payments.money(value) if value is not None else "—"
+
+        def day(value):
+            return value.strftime("%d/%m/%Y") if value else "—"
+
+        name = display_name(after.client, after.client_family_name)
+        lines = [f"✏️ *Mise à jour · {name}*"]
+        received = (after.paid or 0) - (before.paid or 0)
+        if received:
+            lines.append(f"💰 Versement reçu : {payments.money(received)}")
+        for label, field, show in [
+            ("Client", "client", lambda v: v or "—"),
+            ("Objet", "product", lambda v: v or "—"),
+            ("Prix total", "total", amount),
+            ("Payé", "paid", amount),
+            ("Date prévue", "due_date", day),
+            ("Téléphone", "client_phone", lambda v: "+" + v if v else "—"),
+        ]:
+            old, new = getattr(before, field), getattr(after, field)
+            if old != new:
+                lines.append(f"{label} : {show(old)} → {show(new)}")
+        if before.balance != after.balance:
+            lines.append(f"Reste : {amount(before.balance)} → {amount(after.balance)}")
+        if before.installments != after.installments:
+            lines += ["📅 Nouvelles échéances"] + after.schedule_lines()
+        if before.key_points != after.key_points and len(lines) == 1:
+            lines.append("📝 " + (after.key_points or "Note retirée"))
+        return lines if len(lines) > 1 else []
 
     async def _voice(self, key, state=None):
         """Mooré : consigne enregistrée + légende courte. Français : la phrase en texte."""

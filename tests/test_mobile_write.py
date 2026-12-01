@@ -10,6 +10,9 @@ from test_payments_mobile import IDENTIFIER, OTHER, OWNER, api, session  # noqa:
 
 
 class FakeIntelligence:
+    async def transcribe(self, data, filename, mime):
+        return "Moussa a pris une moto"
+
     def __init__(self):
         self.draft = {}
         self.update = ({}, None)
@@ -150,3 +153,53 @@ def test_direct_field_edit_without_ai_updates_due_date(app_api):
     assert saved.status_code == 200
     assert saved.json()["agreement"]["due_date"] == "2099-12-31"
     assert "Voici notre accord mis à jour" in saved.json()["share"]["message"]
+
+
+class FakeBurkimbia:
+    async def transcribe(self, data, filename, mime, language="moore"):
+        return "Moussa da moto"
+
+    async def translate(self, value, source, target):
+        return "Moussa a acheté une moto"
+
+
+class FakeMedia:
+    def __init__(self):
+        self.saved = []
+
+    async def put(self, name, data, mime):
+        self.saved.append((name, len(data), mime))
+
+
+def test_app_voice_is_transcribed_archived_and_saves_nothing(app_api):
+    client, store, headers, _ = app_api
+    client.app.state.burkimbia = FakeBurkimbia()
+    client.app.state.media = media = FakeMedia()
+    audio = b"RIFF" + b"\0" * 4000
+    wav = {**headers, "Content-Type": "audio/wav"}
+    moore = client.post("/mobile/v1/transcriptions?language=moore", headers=wav, content=audio)
+    assert moore.status_code == 200
+    assert moore.json() == {"text": "Moussa a acheté une moto", "transcript": "Moussa da moto", "language": "moore"}
+    french = client.post("/mobile/v1/transcriptions?language=french", headers=wav, content=audio)
+    assert french.json()["text"] == "Moussa a pris une moto"
+    assert len(media.saved) == 2 and media.saved[0][2] == "audio/wav"
+    kinds = [r[0] for r in store.db.execute("SELECT kind FROM audit_events WHERE kind='mobile_audio_transcribed'")]
+    assert len(kinds) == 2
+    assert store.db.execute("SELECT COUNT(*) FROM agreements").fetchone()[0] == 1
+
+
+def test_app_voice_rejects_bad_input_and_keeps_working_without_archive(app_api):
+    client, _, headers, _ = app_api
+    client.app.state.burkimbia = FakeBurkimbia()
+    client.app.state.media = None  # archive indisponible : la saisie continue
+    wav = {**headers, "Content-Type": "audio/wav"}
+    assert client.post("/mobile/v1/transcriptions?language=french", headers=wav,
+                       content=b"x" * 2000).status_code == 200
+    assert client.post("/mobile/v1/transcriptions?language=wolof", headers=wav, content=b"x" * 2000).status_code == 422
+    assert client.post("/mobile/v1/transcriptions?language=french", headers={**headers, "Content-Type": "text/plain"},
+                       content=b"x" * 2000).status_code == 415
+    assert client.post("/mobile/v1/transcriptions?language=french", headers=wav, content=b"x").status_code == 422
+    assert client.post("/mobile/v1/transcriptions?language=french", headers=wav,
+                       content=b"x" * (7 * 1024 * 1024 + 1)).status_code == 413
+    assert client.post("/mobile/v1/transcriptions?language=french",
+                       headers={"Content-Type": "audio/wav"}, content=b"x" * 2000).status_code == 401

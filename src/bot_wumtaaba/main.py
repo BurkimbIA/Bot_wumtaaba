@@ -160,7 +160,7 @@ def create_app(settings: Settings | None = None, *, run_worker=True) -> FastAPI:
         async with httpx.AsyncClient(timeout=30, follow_redirects=False) as http:
             whatsapp = WhatsApp(settings, http)
             app.state.media = media = MediaStore(settings, http)
-            burkimbia = BurkimbIA(settings, http, app.state.model_bridge)
+            app.state.burkimbia = burkimbia = BurkimbIA(settings, http, app.state.model_bridge)
             # Partagée avec l’API mobile : même extraction que WhatsApp.
             app.state.intelligence = intelligence = Intelligence(settings, http)
             legacy = Conversation(settings, whatsapp, intelligence, store, media, burkimbia)

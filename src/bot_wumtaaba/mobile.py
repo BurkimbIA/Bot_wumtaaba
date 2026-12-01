@@ -44,6 +44,11 @@ class UpdateRequest(BaseModel):
     after: dict
 
 
+AUDIO_TYPES = {"audio/wav", "audio/x-wav", "audio/mp4", "audio/m4a", "audio/aac", "audio/ogg", "audio/mpeg",
+               "audio/webm"}
+MAX_APP_AUDIO = 7 * 1024 * 1024  # limite commune à BurkimbIA (environ 60 secondes)
+
+
 def _validated(raw, sender):
     """Brouillon reçu de l’application ; un numéro local saisi est mis au format international."""
     from .conversation import normalize_phone
@@ -322,6 +327,60 @@ def install_mobile(app):
     async def agreement(request: Request, identifier: str, page: int = Query(1, ge=1)):
         sender = owner(request)
         return detail(request.app.state.store, sender, identifier, page)
+
+    @router.post("/transcriptions")
+    async def transcription(request: Request, language: str = Query(pattern="^(french|moore)$")):
+        """Vocal enregistré dans l’application -> texte français, comme un vocal WhatsApp.
+
+        Mooré : transcription puis traduction BurkimbIA ; français : Gemini. Le texte renvoyé
+        alimente ensuite /drafts ou /preview. Rien n’est enregistré dans le carnet.
+        """
+        import logging
+        import uuid
+
+        from .agreement_voice import translate_all
+        from .media import archive_audio
+
+        sender = owner(request)
+        mime = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if mime not in AUDIO_TYPES:
+            raise HTTPException(415, "Format audio non pris en charge.")
+        raw = bytearray()
+        async for part in request.stream():
+            raw.extend(part)
+            if len(raw) > MAX_APP_AUDIO:
+                raise HTTPException(413, "Vocal trop long. Parle moins de 60 secondes.")
+        if len(raw) < 1024:
+            raise HTTPException(422, "Vocal vide. Maintiens le bouton pendant que tu parles.")
+        data, identifier = bytes(raw), "app-" + uuid.uuid4().hex
+        store, state = request.app.state.store, request.app.state
+        details = {"sender": sender, "language": language, "mime_type": mime, "byte_count": len(data)}
+        try:
+            # Archive privée comme les vocaux WhatsApp ; un échec n’empêche pas la saisie.
+            details.update(await archive_audio(state.media, identifier, data, mime))
+        except Exception as error:  # noqa: BLE001 — stockage facultatif pour la saisie
+            details["status"] = "archive_failed"
+            logging.getLogger(__name__).warning("mobile_audio_archive_failed kind=%s", type(error).__name__)
+        filename = "vocal" + {"audio/wav": ".wav", "audio/x-wav": ".wav", "audio/ogg": ".ogg",
+                              "audio/mpeg": ".mp3", "audio/webm": ".webm"}.get(mime, ".m4a")
+        failure = "Je n’ai pas pu comprendre ce vocal. Réessaie ou écris ton message."
+        if language == "moore":
+            burkimbia = getattr(state, "burkimbia", None)
+            if burkimbia is None:
+                raise HTTPException(503, "Le mooré est momentanément indisponible. Choisis le français ou écris.")
+            transcript = await _ai(burkimbia.transcribe(data, filename, mime, language="moore"), failure)
+            text = await _ai(translate_all(burkimbia, transcript, "moore", "french"),
+                             "La traduction n’a pas abouti. Réessaie ou écris ton message.")
+        else:
+            transcript = await _ai(state.intelligence.transcribe(data, filename, mime), failure)
+            text = transcript
+        if not text.strip():
+            raise HTTPException(422, "Je n’ai rien entendu. Rapproche le téléphone et réessaie.")
+        with store.lock, store.db:
+            # Transcription gardée avec l’audio pour le suivi qualité, comme dans WhatsApp.
+            store._audit("mobile_audio_transcribed", identifier,
+                         {**details, "transcript": transcript, "translation_french": text if language == "moore" else None})
+        return {"text": text, "transcript": transcript, "language": language}
 
     @router.post("/drafts")
     async def draft(request: Request, body: DraftRequest):

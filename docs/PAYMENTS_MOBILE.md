@@ -53,12 +53,13 @@ L’application peut enregistrer un accord et le mettre à jour, avec le même m
 
 | Route | Usage |
 |---|---|
+| `POST /mobile/v1/transcriptions?language=french\|moore` | Corps : l’audio brut (`audio/wav`, `audio/mp4`, `audio/ogg`…, 7 Mo max). Mooré : transcription et traduction BurkimbIA ; français : Gemini. Renvoie `text` (français) et `transcript`. L’audio est archivé en privé dans Tigris et la transcription gardée au journal (`mobile_audio_transcribed`). N’enregistre rien dans le carnet. |
 | `POST /mobile/v1/drafts` | `{"text":"…","draft":{…}?}` ; récit ou correction écrite -> brouillon, `missing`, `balance`. N’enregistre rien. |
 | `POST /mobile/v1/agreements` | `{"id":"<32 hex>","draft":{…}}` ; enregistre. Rejouer le même `id` renvoie 200 sans doublon. |
 | `POST /mobile/v1/agreements/{id}/preview` | `{"text":"…","after":{…}?}` ; ce qui a changé -> `before`, `after`, `payment`, `changes`. N’enregistre rien. |
 | `POST /mobile/v1/agreements/{id}/updates` | `{"id":"<32 hex>","before":{…},"after":{…}}` ; applique la mise à jour, versement compris. |
 
-Les deux écritures renvoient `agreement` (la fiche) et `share` : `message` prêt pour le client et `url` wa.me si son numéro est connu. L’identifiant d’opération est généré par l’appareil, pour qu’une requête rejouée après une coupure ne crée ni accord ni versement en double. Un « avant » qui ne correspond plus à l’accord renvoie 409 ; un montant payé en baisse, une avance supérieure au prix ou un numéro illisible renvoient 422 ; un échec de Gemini renvoie 502. Ces refus portent un message lisible dans `detail`. Le numéro peut être saisi en local (8 chiffres au Burkina) ou international. Le vocal n’est pas encore disponible dans l’application.
+Les deux écritures renvoient `agreement` (la fiche) et `share` : `message` prêt pour le client et `url` wa.me si son numéro est connu. L’identifiant d’opération est généré par l’appareil, pour qu’une requête rejouée après une coupure ne crée ni accord ni versement en double. Un « avant » qui ne correspond plus à l’accord renvoie 409 ; un montant payé en baisse, une avance supérieure au prix ou un numéro illisible renvoient 422 ; un échec de Gemini renvoie 502. Ces refus portent un message lisible dans `detail`. Le numéro peut être saisi en local (8 chiffres au Burkina) ou international.  Le vocal de l’application passe par `/transcriptions`, puis son texte par `/drafts` ou `/preview`.
 
 Toutes les routes sauf l’échange nécessitent `Authorization: Bearer …`. Les listes renvoient `items`, `has_more`, `page`. Les dates financières utilisent UTC/Burkina Faso. Une échéance passée n’est pas un jugement sur le client. Les clients sont regroupés par téléphone ; sans téléphone, les accords restent séparés pour éviter une fusion erronée d’homonymes.
 

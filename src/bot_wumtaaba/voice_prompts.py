@@ -1,14 +1,9 @@
-"""Consignes vocales fixes du parcours mooré.
+"""Consignes fixes du parcours, envoyées en texte dans les deux langues.
 
-Les fichiers audio disponibles se trouvent dans ``prompts/moore/<clé>.mp3``.
-Chaque vocal est accompagné de sa consigne écrite.
+Le parcours mooré n'envoie plus de vocaux préenregistrés.
 """
 
-from pathlib import Path
-
-PROMPTS_DIR = Path(__file__).with_name("prompts") / "moore"
-
-# Clé -> sens à enregistrer en mooré, et légende courte affichée sous le vocal.
+# Clé -> consigne complète, et légende courte.
 PROMPTS = {
     "entry": (
         "Raconte ce qui s’est passé avec ton client dans un vocal, comme tu veux : "
@@ -33,7 +28,6 @@ PROMPTS = {
         "✅ Vérifie puis enregistre",
     ),
     "saved": ("L’accord est enregistré.", "✅ Accord enregistré"),
-    # Pas encore enregistré en mooré : sans fichier, la phrase part en texte.
     "update": (
         "Dis ce qui a changé : un paiement reçu, une nouvelle date, un prix, un détail. "
         "Envoie un vocal ou écris-le.",
@@ -67,10 +61,3 @@ def split_name_and_phone(body: str) -> tuple[str | None, str | None]:
 
 def caption(key: str) -> str:
     return PROMPTS[key][1]
-
-
-async def prompt_audio(whatsapp, key: str) -> dict:
-    """Message audio WhatsApp pour une consigne enregistrée."""
-    data = (PROMPTS_DIR / f"{key}.mp3").read_bytes()
-    media_id = await whatsapp.upload_audio(data, f"{key}.mp3", "audio/mpeg")
-    return {"type": "audio", "audio": {"id": media_id}}

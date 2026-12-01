@@ -156,7 +156,7 @@ def test_moore_selected_models_partial_agreement_and_reset_isolation(client):
     ]
     assert [stage["output"] for stage in preview["stages"][:2]] == ["mooré partiel", "accord partiel"]
     # Seul le numéro manque : prix et date restent facultatifs, sans relance.
-    assert preview["replies"][0]["type"] == "audio"
+    assert all(r["type"] != "audio" for r in preview["replies"])
     # Fiche contact partagée depuis l’annuaire, comme sur WhatsApp.
     preview = send(client, preview, contact={"name": "Awa", "phone": "70 12 34 56"})
     assert preview["draft"]["client_phone"] == "22670123456"

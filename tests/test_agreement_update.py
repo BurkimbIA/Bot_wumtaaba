@@ -168,7 +168,7 @@ async def test_moore_update_by_voice_uses_moore_models(setup, make_store):
     )
     bia.transcribe.assert_awaited_once()
     assert ai.extract_update.await_args.args[0] == "Awa a donné 10 000."
-    assert preview[0]["type"] == "audio" and "Versement reçu : 10 000 F CFA" in bodies(preview)
+    assert all(r["type"] != "audio" for r in preview) and "Versement reçu : 10 000 F CFA" in bodies(preview)
     assert "Transcription" not in bodies(preview)
 
 

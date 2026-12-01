@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     reminder_enabled: bool = True
     reminder_template_name: str = ""
     reminder_template_language: str = "fr"
+    # Modèle Meta du rappel commerçant hors fenêtre de 24 h ; bouton URL …/rappel/{{1}}.
+    merchant_reminder_template_name: str = ""
     admin_password: SecretStr = SecretStr("")
     admin_cookie_secure: bool = True
     support_contact: str = "L’équipe Wuumtaaba"

@@ -215,6 +215,13 @@ class Intelligence:
         return payload["transcription"].strip()
 
     async def extract(self, message: str, current: dict) -> Draft:
+        return (await self._extract(message, current))[0]
+
+    async def extract_update(self, message: str, current: dict) -> tuple[Draft, int | None]:
+        """Accord déjà enregistré : champs modifiés + versement reçu, séparé de « paid »."""
+        return await self._extract(message, current, update=True)
+
+    async def _extract(self, message: str, current: dict, update: bool = False):
         schema = {
             "type": "object",
             "additionalProperties": False,
@@ -247,10 +254,27 @@ class Intelligence:
                 "key_points", "client", "client_family_name", "client_phone", "product", "total", "paid", "remaining", "due_date", "installments",
             ],
         }
+        if update:
+            schema["properties"]["new_payment"] = {"type": ["integer", "null"]}
+            schema["required"].append("new_payment")
         now = datetime.now(ZoneInfo("Africa/Ouagadougou")).date()
         days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
         today = f"{days[now.weekday()]} {now.isoformat()}"
-        payload = {"brouillon": current, "message": message}
+        payload = {"accord_enregistre" if update else "brouillon": current, "message": message}
+        update_rules = (
+            "\nMISE À JOUR : accord_enregistre est un accord déjà enregistré et le message dit ce qui a "
+            "changé depuis. Renvoie l'accord complet : garde chaque champ tel quel sauf ce que le message "
+            "modifie explicitement. Un versement reçu maintenant (« il m'a donné 10 000 », « elle a payé "
+            "5 000 aujourd'hui ») va dans new_payment, montant entier ; paid reste alors celui de "
+            "accord_enregistre. « Tout est réglé » ou « il a fini de payer » : new_payment = total − paid. "
+            "Modifie paid seulement si le message dit que l'ancien montant payé était faux. "
+            "new_payment = null si aucun versement n'est annoncé. Ajoute à la fin de key_points une "
+            "phrase courte datée de ce qui a changé (« 30/11 : versement de 10 000 F »), en résumant "
+            "les anciennes notes si besoin pour rester sous 500 caractères. "
+            "Si le message n'apporte rien de nouveau, renvoie l'accord inchangé."
+            if update
+            else ""
+        )
         content = await self.generate(
             self.s.extraction_model,
             [{"text": json.dumps(payload, ensure_ascii=False)}],
@@ -292,12 +316,19 @@ class Intelligence:
             "Préserve les champs du brouillon sauf correction explicite ; un nouveau récit "
             "complète le brouillon. Si le message répond à une seule question, remplis ce champ. "
             "Ne calcule pas le reste à payer quand prix et payé sont connus : le code s'en charge. "
-            "Aujourd'hui : " + today,
+            "Aujourd'hui : " + today
+            + update_rules,
             schema,
             timeout=45,
             max_tokens=2048,
         )
-        return Draft.model_validate_json(content)
+        if not update:
+            return Draft.model_validate_json(content), None
+        data = json.loads(content)
+        payment = data.pop("new_payment", None)
+        if payment is not None and (type(payment) is not int or not 0 < payment <= 1_000_000_000):
+            raise ValueError("Versement invalide")
+        return Draft.model_validate(data), payment
 
     async def synthesize_french(self, text: str) -> tuple[bytes, str, str]:
         """Explicit French readback via the existing Gemini account, never for extraction."""

@@ -7,7 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+- Parcours mooré : plus de vocal d’accueil après le choix de la langue, une courte consigne écrite suffit. La consigne « nom et numéro du client » est enregistrée par une voix humaine en mooré.
+
 ### Added
+- Rappel d’échéance au commerçant (la veille et le jour, 9 h) indépendant du consentement du client, avec un bouton « Rappeler le client » qui ouvre sa discussion avec le rappel déjà écrit et le montant à jour. Hors fenêtre de 24 h, le rappel passe par le modèle Meta `MERCHANT_REMINDER_TEMPLATE_NAME` et l’adresse signée `/rappel/<jeton>`. Le bot n’écrit au client qu’après son ACCEPTER, comme avant.
+- Mise à jour d’un accord enregistré depuis sa fiche (« ✏️ Mettre à jour »), par vocal ou message, en français et en mooré : versement reçu, nouvelle date, prix, objet ou numéro. Aperçu « avant → après » à confirmer ; versement ajouté au registre, échéances et rappels recalculés, ancienne version gardée dans le journal d’audit. Un message adapté (paiement reçu, reste, accord réglé ou modifié) est prêt à envoyer au client. Les versements s’affichent dans la fiche, qui n’a plus de bouton « Versements ».
 - Le parcours WhatsApp accepte le nom et le numéro en une étape, affiche les accords par nom de famille et détaille les échéances et leurs rappels. Le parcours mooré utilise des consignes audio préenregistrées.
 - Choix persistant de Carbon Low ou Neon Low pour la transcription et la traduction du bot WhatsApp en mooré depuis le back-office. Carbon Low est aussi disponible dans le simulateur.
 - Neon Low via Antigravity sur le Mac connecté pour la transcription des vocaux mooré et leur traduction en français, avec sélection indépendante des deux modèles dans le simulateur.

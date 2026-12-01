@@ -1,5 +1,12 @@
-"""File durable de rappels ; aucun envoi réseau dans l'ordonnanceur."""
+"""File durable de rappels ; aucun envoi réseau dans l'ordonnanceur.
 
+Le commerçant reçoit son rappel sans dépendre du client : un bouton « Rappeler le client »
+ouvre sa discussion avec le client, le rappel déjà écrit. Le bot n’écrit au client lui-même
+qu’après son consentement (ACCEPTER WT-référence).
+"""
+
+import hashlib
+import hmac
 import json
 import re
 import time
@@ -7,6 +14,7 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from .client_copy import client_reminder, money, reminder_link, short_date
 from .domain import schedule_status, text
 
 WINDOW = 23 * 3600
@@ -14,7 +22,7 @@ MAX_LATENESS = 24 * 3600
 
 _JOIN = """
 SELECT r.*, e.status AS event_status, e.customer_phone, e.owner_sender,
-       a.reference, a.total, a.paid, a.due_date, a.client_phone, a.data AS agreement_data,
+       a.reference, a.client_name, a.product, a.total, a.paid, a.due_date, a.client_phone, a.data AS agreement_data,
        c.reminders_enabled, v.last_inbound_at,
        COALESCE(k.granted,0) AS consent, k.source_message_id AS consent_source
 FROM reminders r
@@ -42,22 +50,28 @@ def _reason(row, now):
         return "stopped"
     if row["role"] not in {"merchant", "customer"}:
         return "cancelled"
+    if row["role"] == "merchant":
+        # Rappel privé du commerçant : le consentement du client ne le concerne pas.
+        return None if row["recipient"] == row["owner_sender"] else "cancelled"
     if (not row["client_phone"] or row["client_phone"] != row["customer_phone"]
             or row["consent"] != 1 or not row["consent_source"]):
         return "pending_consent"
-    expected = row["owner_sender"] if row["role"] == "merchant" else row["client_phone"]
-    if row["recipient"] != expected:
+    if row["recipient"] != row["client_phone"]:
         return "cancelled"
     return None
 
 
 
 def _pending_optout(store, row):
-    """Un retrait reçu prend effet avant les messages coûteux encore en traitement."""
+    """Un retrait reçu prend effet avant les messages coûteux encore en traitement.
+
+    Le retrait du client arrête les messages que le bot lui adresse, pas le rappel du commerçant.
+    """
+    senders = (row["recipient"],) if row["role"] == "merchant" else (row["recipient"], row["client_phone"])
     records = store.db.execute(
-        "SELECT sender,message FROM inbox WHERE sender IN (%s,%s) "
+        "SELECT sender,message FROM inbox WHERE sender = ANY(%s) "
         "AND status IN ('pending','processing')",
-        (row["recipient"], row["client_phone"]),
+        (list(senders),),
     ).fetchall()
     for record in records:
         message = json.loads(record["message"])
@@ -105,27 +119,98 @@ def target(row, paid=None):
     return balance, row["due_date"]
 
 
-def _payload(row, settings, now):
-    amount, due = target(row)
-    balance = str(amount)
-    reference = row["reference"]
-    if _within_window(row, now):
-        return text(
-            f"Rappel pour l’accord {reference} : {balance} F CFA à payer, échéance {due}. "
-            "Envoyez STOP pour arrêter les rappels."
-        )
-    if not settings.reminder_template_name:
-        return None
+def customer_text(row, amount, due):
+    return text(
+        f"Rappel pour l’accord {row['reference']} : {amount} F CFA à payer, échéance {due}. "
+        "Envoyez STOP pour arrêter les rappels."
+    )
+
+
+def merchant_message(row, amount, due):
+    """Rappel au commerçant ; avec le numéro du client, un bouton ouvre leur discussion."""
+    client = (row.get("client_name") or "").strip() or "Ton client"
+    body = f"⏰ Rappel : {client} doit te payer {money(amount)} le {short_date(due)}"
+    if row.get("product"):
+        body += f" ({row['product']})"
+    body += f".\nAccord {row['reference']}."
+    link = reminder_link(row.get("client_phone"), client_reminder(row, amount, due))
+    if not link:
+        return text(body + "\n\nEnvoie STOP pour arrêter les rappels.")
+    body += ("\n\nLe bouton ouvre ta discussion avec le client, le rappel déjà écrit : "
+             "il te reste à appuyer sur Envoyer.\nEnvoie STOP pour arrêter les rappels.")
     return {
-        "type": "template",
-        "template": {
-            "name": settings.reminder_template_name,
-            "language": {"code": settings.reminder_template_language},
-            "components": [{"type": "body", "parameters": [
-                {"type": "text", "text": value} for value in (reference, balance, due)
-            ]}],
+        "type": "interactive",
+        "interactive": {
+            "type": "cta_url",
+            "body": {"text": body[:1024]},
+            "action": {"name": "cta_url",
+                       "parameters": {"display_text": "Rappeler le client", "url": link}},
         },
     }
+
+
+def link_token(reminder_id, secret):
+    """Jeton du bouton du modèle Meta : l’identifiant signé, sans donnée du client."""
+    signature = hmac.new(secret.encode(), f"rappel:{reminder_id}".encode(), hashlib.sha256).hexdigest()
+    return f"{reminder_id}-{signature[:24]}"
+
+
+def _template(name, settings, values, button=None):
+    components = [{"type": "body", "parameters": [{"type": "text", "text": str(v)} for v in values]}]
+    if button:
+        components.append({"type": "button", "sub_type": "url", "index": "0",
+                           "parameters": [{"type": "text", "text": button}]})
+    return {"type": "template", "template": {
+        "name": name, "language": {"code": settings.reminder_template_language},
+        "components": components}}
+
+
+def _payload(row, settings, now):
+    amount, due = target(row)
+    if row.get("role") == "merchant":
+        if _within_window(row, now):
+            return merchant_message(row, amount, due)
+        secret = settings.meta_app_secret.get_secret_value() if getattr(settings, "meta_app_secret", None) else ""
+        name = getattr(settings, "merchant_reminder_template_name", "")
+        if not name or not secret:
+            return None
+        # Montant en 2e position, comme le modèle client : la mise à jour après paiement est commune.
+        client = (row.get("client_name") or "").strip() or "Ton client"
+        return _template(name, settings, (client, amount, short_date(due), row["reference"]),
+                         link_token(row["id"], secret))
+    if _within_window(row, now):
+        return customer_text(row, amount, due)
+    if not settings.reminder_template_name:
+        return None
+    return _template(settings.reminder_template_name, settings, (row["reference"], amount, due))
+
+
+def refresh_payload(store, reminder_id, payload):
+    """Après un paiement, remet à jour un rappel en file (même transaction que le solde)."""
+    row = store.db.execute(_JOIN + " WHERE r.id=%s", (reminder_id,)).fetchone()
+    if row is None:
+        return payload
+    amount, due = target(row)
+    if payload.get("type") == "template":
+        payload["template"]["components"][0]["parameters"][1]["text"] = str(amount)
+        return payload
+    return merchant_message(row, amount, due) if row["role"] == "merchant" else customer_text(row, amount, due)
+
+
+def client_link(store, settings, token):
+    """Lien wa.me du bouton du modèle, recalculé au clic ; None si jeton invalide ou rien à payer."""
+    secret = settings.meta_app_secret.get_secret_value()
+    identifier, _, _ = token.partition("-")
+    if not secret or not identifier.isdigit() or not hmac.compare_digest(token, link_token(int(identifier), secret)):
+        return None
+    with store.lock:
+        row = store.db.execute(_JOIN + " WHERE r.id=%s AND r.role='merchant'", (int(identifier),)).fetchone()
+    if row is None or row["event_status"] != "open" or row["total"] is None or row["paid"] is None:
+        return None
+    amount, due = target(row)
+    if amount is None or amount <= 0:
+        return None
+    return reminder_link(row["client_phone"], client_reminder(row, amount, due))
 
 
 def queue_due_reminders(store, settings, now=None):
@@ -177,7 +262,8 @@ def can_send_outbox(store, outgoing, now=None):
         if row is None or row["outbox_id"] != outgoing["id"] or row["status"] != "queued":
             return False
         reason = "cancelled_consent" if _pending_optout(store, row) else _reason(row, now)
-        if not reason and outgoing["content"].get("type") == "text" and not _within_window(row, now):
+        if (not reason and outgoing["content"].get("type") in {"text", "interactive"}
+                and not _within_window(row, now)):
             reason = "missed_window"
         if reason:
             # Une sortie déjà créée ne peut jamais être réinsérée après révocation.

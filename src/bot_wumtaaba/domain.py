@@ -75,6 +75,11 @@ class Draft(BaseModel):
             for item in self.installments
         ]
 
+    @classmethod
+    def of(cls, row: dict) -> "Draft":
+        """Les champs métier d’un accord enregistré (ligne du carnet ou données JSON)."""
+        return cls.model_validate({key: row[key] for key in cls.model_fields if key in row})
+
     @field_validator("client_phone", mode="before")
     @classmethod
     def international_phone(cls, value):

@@ -172,6 +172,9 @@ class MemoryStore:
         if kind == "payment":
             self.apply_payment(operation)
             return
+        if kind == "agreement_update":
+            self.apply_update(operation)
+            return
         if len(self.agreements) >= MAX_AGREEMENTS:
             raise HTTPException(409, "Carnet de test plein. Réinitialisez la simulation.")
         row = deepcopy(operation)
@@ -228,6 +231,29 @@ class MemoryStore:
             }
         )
         self.db.execute("UPDATE agreements SET paid=? WHERE id=?", (row["paid"] + amount, row["id"]))
+
+    def apply_update(self, operation):
+        from .domain import Draft
+
+        row = self.get_agreement(SENDER, operation["agreement_id"])
+        if row is None or Draft.of(row).model_dump(mode="json") != operation["before"]:
+            raise HTTPException(409, "L’accord a changé. Recommencez la mise à jour.")
+        after = Draft.model_validate(operation["after"])
+        received = (after.paid or 0) - (row.get("paid") or 0)
+        if received < 0 or after.question():
+            raise HTTPException(409, "Mise à jour invalide.")
+        stored = self.agreements[row["id"]]
+        stored.update(after.model_dump(mode="json"))
+        settled = after.total is not None and (after.paid or 0) >= after.total
+        stored["status"] = "settled" if settled and stored.get("due_date") else "open"
+        if received:
+            self.payments[row["id"]].append(
+                {"id": operation["id"], "amount": received, "kind": "payment", "created_at": time.time()}
+            )
+        self.db.execute(
+            "UPDATE agreements SET client_name=?,paid=?,total=? WHERE id=?",
+            (after.client, after.paid, after.total, row["id"]),
+        )
 
     def settle_agreement(self, sender, reference):
         row = self.get_agreement(sender, reference)
@@ -431,6 +457,15 @@ def _install_engine(app, config, runner, intelligence_factory=None):
                         settings.extraction_model,
                         {"text": text, "draft": current},
                         lambda: real.extract(text, current),
+                    )
+
+                async def extract_update(self, text, current):
+                    return await trace(
+                        stages,
+                        "extract",
+                        settings.extraction_model,
+                        {"text": text, "agreement": current},
+                        lambda: real.extract_update(text, current),
                     )
 
                 async def transcribe(self, data, filename, mime):

@@ -28,6 +28,11 @@ class Models:
         }
         return Draft.model_validate(fixtures[text])
 
+    async def extract_update(self, text, current):
+        from bot_wumtaaba.domain import Draft
+
+        return Draft.model_validate(current), {"versement 3000": 3000}.get(text)
+
     async def transcribe(self, data, filename, mime):
         return "2000"
 
@@ -122,10 +127,11 @@ def test_text_correction_confirmation_payment_and_history(client):
     paid = send(client, preview, action=button(preview, "payconfirm:"))
     assert paid["agreements"][0]["balance"] == 11000
     fiche = send(client, paid, action=button(paid, "detail:"))
-    history = send(client, fiche, action=button(fiche, "history:"))
-    body = "\n".join(reply.get("text", {}).get("body", "") for reply in history["replies"])
-    assert "7 000 F CFA" in body and "2 000 F CFA" in body
-    calendar = send(client, history, text="calendrier")
+    # Les versements sont dans la fiche ; le bouton « Versements » est remplacé par « Mettre à jour ».
+    body = "\n".join(reply.get("text", {}).get("body", "") for reply in fiche["replies"])
+    assert "Avance : 7 000 F" in body and "Paiement : 2 000 F" in body
+    assert button(fiche, "update:")
+    calendar = send(client, fiche, text="calendrier")
     assert row["reference"] in str(calendar["replies"])
 
 
@@ -166,6 +172,21 @@ def test_moore_selected_models_partial_agreement_and_reset_isolation(client):
     assert button(reset, "new") == "new"
 
 
+def test_update_from_fiche_records_payment_and_offers_client_message(client):
+    preview = send(client, draft(client, start(client)), text="vente complète")
+    saved = send(client, preview, action=button(preview, "confirm:"))
+    fiche = send(client, saved, action="detail:" + saved["agreements"][0]["id"])
+    asking = send(client, fiche, action=button(fiche, "update:"))
+    update = send(client, asking, text="versement 3000")
+    assert "Versement reçu : 3 000 F CFA" in str(update["replies"])
+    done = send(client, update, action=button(update, "upconfirm:"))
+    row = done["agreements"][0]
+    assert (row["paid"], row["balance"]) == (8000, 12000)
+    assert "paiement%20de%203%20000" in str(done["replies"])
+    fiche = send(client, done, action="detail:" + row["id"])
+    assert "Paiement : 3 000 F" in str(fiche["replies"])
+
+
 def test_payment_name_search_and_cancel(client):
     preview = send(client, draft(client, start(client)), text="vente complète")
     saved = send(client, preview, action=button(preview, "confirm:"))
@@ -188,8 +209,7 @@ def test_calendar_keeps_past_and_settled_events_like_shared_store(client):
     assert settled["agreements"][0]["balance"] == 0
     assert settled["agreements"][0]["status"] == "settled"
     fiche = send(client, settled, action="detail:" + row["id"])
-    history = send(client, fiche, action=button(fiche, "history:"))
-    assert "Règlement déclaré : 15 000 F CFA" in str(history["replies"])
+    assert "Règlement déclaré : 15 000 F" in str(fiche["replies"])
     calendar = send(client, settled, text="calendrier")
     assert "2000-01-10" in str(calendar["replies"]) and "settled" in str(calendar["replies"])
 

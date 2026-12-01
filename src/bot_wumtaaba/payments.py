@@ -47,6 +47,9 @@ def detail(store, sender, ref, page=0, app_url=""):
             lines.append(line)
     elif row.get("due_date"):
         lines.append(f"\n📅 Date prévue : {_date(row['due_date'])}")
+    paid_lines = payment_lines(store, sender, row)
+    if paid_lines:
+        lines += ["\n💰 *Versements*"] + paid_lines
     footer = []
     if row.get("client_phone"):
         footer.append("📞 +" + row["client_phone"])
@@ -59,8 +62,24 @@ def detail(store, sender, ref, page=0, app_url=""):
     made_on = datetime.fromtimestamp(row["created_at"], ZoneInfo("Africa/Ouagadougou")).date()
     share = send_to_client_button(row, row["reference"], made_on)
     return [text("\n".join(lines))] + ([share] if share else []) + [
-        buttons("Que souhaites-tu faire ?", [(f"history:{row['id']}:1", "Versements"), ("list:0", "Mes accords")]),
+        buttons("Que souhaites-tu faire ?", [(f"update:{row['id']}", "✏️ Mettre à jour"), ("list:0", "Mes accords")]),
     ]
+
+
+LABELS = {"initial": "Avance", "legacy_settlement": "Règlement historique déclaré", "settlement": "Règlement déclaré"}
+
+
+def payment_lines(store, sender, row, keep=5):
+    """Les derniers versements, du plus ancien au plus récent ; le plus ancien est résumé au-delà."""
+    payments = store.payment_history(sender, row["id"], limit=200)
+    lines = [
+        datetime.fromtimestamp(p["created_at"], ZoneInfo("Africa/Ouagadougou")).strftime("%d/%m/%Y")
+        + f" · {LABELS.get(p['kind'], 'Paiement')} : {short(p['amount'])}"
+        for p in payments
+    ]
+    if len(lines) > keep:
+        lines = [f"… {len(lines) - keep} versements plus anciens"] + lines[-keep:]
+    return lines
 
 
 def history(store, sender, row, page=0):
@@ -68,11 +87,7 @@ def history(store, sender, row, page=0):
     lines = [f"*Versements · {display_name(row.get('client'), row.get('client_family_name'))}*"]
     for payment in payments[:5]:
         stamp = datetime.fromtimestamp(payment["created_at"], UTC).strftime("%d/%m/%Y")
-        label = {
-            "initial": "Avance",
-            "legacy_settlement": "Règlement historique déclaré",
-            "settlement": "Règlement déclaré",
-        }.get(payment["kind"], "Paiement")
+        label = LABELS.get(payment["kind"], "Paiement")
         lines.append(f"{stamp} · {label} : {money(payment['amount'])}")
     if not payments:
         lines.append("Aucun versement sur cette page.")

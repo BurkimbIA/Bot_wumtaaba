@@ -44,7 +44,8 @@ async def test_direct_carnet_menu(setup, command):
     assert op is None
     titles = [b["reply"]["title"] for b in replies[0]["interactive"]["action"]["buttons"]]
     assert titles == ["Nouvel accord", "Mes accords"]
-    assert "Choisis ton espace" not in str(replies)
+    welcome = replies[0]["interactive"]["body"]["text"]
+    assert "BurkimbIA" in welcome and "exemple inventé" in welcome and "sans donner de numéro" in welcome
 
 
 async def test_new_agreement_without_selecting_space(setup):

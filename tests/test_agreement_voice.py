@@ -136,7 +136,7 @@ async def test_french_voice_uses_gemini_without_translation(setup):
     s.bia.translate.assert_not_called()
     # Même parcours qu’en mooré : transcription interne, question client en texte.
     assert op is None and state["asking"] == "client" and "Transcription" not in str(replies)
-    assert "Qui est le client" in str(replies) and not any(r["type"] == "audio" for r in replies)
+    assert "Quel nom veux-tu noter" in str(replies) and not any(r["type"] == "audio" for r in replies)
 
 
 async def test_translation_failure_preserves_original_and_prevents_extraction(setup):
@@ -187,7 +187,7 @@ async def test_moore_asks_client_once_for_name_and_phone_together(setup):
     state = await begin(s)
     state, replies, _ = await s.bot.handle("owner", msg("riz"), state)
     assert state["asking"] == "client" and replies[0]["type"] == "audio"
-    assert "Nom et numéro du client" in str(replies)
+    assert "Le nom seul suffit" in str(replies)
     s.ai.extract.reset_mock()
     state, replies, _ = await s.bot.handle("owner", msg("Moussa Sankara, tel : 70 12 34 56"), state)
     s.ai.extract.assert_not_called()
@@ -214,7 +214,7 @@ async def test_moore_voice_answer_to_client_question_is_not_repeated(setup):
     state, _, _ = await s.bot.handle("owner", msg("riz"), state)
     s.ai.extract.return_value = Draft(product="riz", client="Awa")
     state, _, _ = await s.bot.handle("owner", {"type": "audio", "audio": {"id": "9"}}, state)
-    assert "Qui est le client" in s.ai.extract.await_args.args[0]
+    assert "Quel nom veux-tu noter" in s.ai.extract.await_args.args[0]
     assert state["confirmation"] and "asking" not in state
 
 
@@ -426,7 +426,7 @@ async def test_partial_moore_voice_asks_missing_fields_instead_of_summary(setup)
         "owner", {"id": "partial-voice", "type": "audio", "audio": {"id": "123"}}, state
     )
     assert op is None and "confirmation" not in state and state["asking"] == "client"
-    assert "Nom et numéro du client" in str(replies) and "Non renseigné" not in str(replies)
+    assert "Le nom seul suffit" in str(replies) and "Non renseigné" not in str(replies)
 
 
 async def test_partial_readback_keeps_unknown_amounts_unknown(setup):
@@ -520,7 +520,7 @@ async def test_local_phone_written_in_story_is_kept(setup):
     state, replies, _ = await s.bot.handle(
         "owner", msg("2 sacs de riz à Ali Traoré, 70 12 34 56, pour 50 000 F."), state)
     assert state["draft"]["client_phone"] == "22670123456" and state["confirmation"]
-    assert "Qui est le client" not in str(replies)
+    assert "Quel nom veux-tu noter" not in str(replies)
 
 
 async def test_moore_choice_sends_short_text_without_welcome_voice(setup):

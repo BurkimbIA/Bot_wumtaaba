@@ -12,7 +12,7 @@ Gemini résume les éléments clés, même incomplets, et signale les incertitud
 
 ## Paiements partiels et application mobile — version 0.6
 
-Le bot permet désormais de choisir un accord, saisir un versement, vérifier son nouveau solde puis confirmer. Chaque versement est daté dans un journal ; `historique WT-référence` donne les détails. Les accords peuvent être consultés dans l’application Flutter facultative, reliée par un code obtenu avec `application` dans WhatsApp. L’application est en lecture seule : les actions et vocaux restent dans WhatsApp. Voir [le fonctionnement, la migration et l’API mobile](docs/PAYMENTS_MOBILE.md).
+Le bot permet désormais de choisir un accord, saisir un versement, vérifier son nouveau solde puis confirmer. Chaque versement est daté dans un journal ; `historique WT-référence` donne les détails. Les accords peuvent être consultés dans l’application Flutter facultative, reliée par un code obtenu avec `application` dans WhatsApp. Depuis la version 0.8, l’application peut aussi enregistrer et mettre à jour un accord par écrit, avec le même moteur que WhatsApp ; les vocaux restent dans WhatsApp. Voir [le fonctionnement, la migration et l’API mobile](docs/PAYMENTS_MOBILE.md).
 
 Cette section décrit le nouveau code. Les validations de production datées ci-dessous concernent les versions précédentes ; consulter le rapport de livraison pour l’état du déploiement 0.6.
 

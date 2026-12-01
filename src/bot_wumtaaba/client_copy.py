@@ -120,9 +120,8 @@ def update_copy(data: dict, reference: str, payment: int | None, changed: bool) 
     return "\n".join(lines)
 
 
-def send_to_client_button(data: dict, reference: str, made_on: date, message: str | None = None,
-                          intro: str | None = None) -> dict | None:
-    """Message WhatsApp avec un bouton-lien qui ouvre la discussion avec le client ; None sans numéro."""
+def share_link(data: dict, reference: str, made_on: date, message: str | None = None) -> str | None:
+    """Lien wa.me vers le client avec le message déjà écrit ; None sans numéro."""
     phone = (data.get("client_phone") or "").lstrip("+")
     if not phone.isdigit():
         return None
@@ -134,6 +133,15 @@ def send_to_client_button(data: dict, reference: str, made_on: date, message: st
         url = f"https://wa.me/{phone}?text=" + quote(
             client_copy(shorter, reference, made_on) + "\nLe détail des échéances suit dans un prochain message.",
             safe="")  # sans échéancier, la copie reste bornée (objet 200 et résumé 500 caractères)
+    return url
+
+
+def send_to_client_button(data: dict, reference: str, made_on: date, message: str | None = None,
+                          intro: str | None = None) -> dict | None:
+    """Message WhatsApp avec un bouton-lien qui ouvre la discussion avec le client ; None sans numéro."""
+    url = share_link(data, reference, made_on, message)
+    if url is None:
+        return None
     return {
         "type": "interactive",
         "interactive": {

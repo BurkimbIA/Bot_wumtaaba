@@ -1,4 +1,8 @@
-"""Owner-scoped read API. Pairing is proven by an inbound WhatsApp message."""
+"""API du carnet mobile, limitée au propriétaire. L’appairage est prouvé par un message WhatsApp.
+
+Lecture du carnet, et depuis la version 0.8 saisie et mise à jour d’accords par le même
+moteur que WhatsApp (extraction, enregistrement, rappels, journal d’audit).
+"""
 
 import hashlib
 import re
@@ -9,9 +13,74 @@ from collections import deque
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field, ValidationError
 
-from .domain import display_name, schedule_status
+from .domain import Draft, display_name, schedule_status
+
+TODAY_ZONE = ZoneInfo("Africa/Ouagadougou")
+REQUIRED = ("client", "product", "total", "paid", "due_date")
+
+
+class DraftRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    draft: dict | None = None
+
+
+class CreateRequest(BaseModel):
+    id: str = Field(pattern="^[a-f0-9]{32}$")
+    draft: dict
+
+
+class UpdatePreviewRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    after: dict | None = None
+
+
+class UpdateRequest(BaseModel):
+    id: str = Field(pattern="^[a-f0-9]{32}$")
+    before: dict
+    after: dict
+
+
+def _validated(raw, sender):
+    """Brouillon reçu de l’application ; un numéro local saisi est mis au format international."""
+    from .conversation import normalize_phone
+
+    data = dict(raw or {})
+    phone = data.get("client_phone")
+    if isinstance(phone, str) and phone.strip():
+        compact = re.sub(r"[\s().-]", "", phone)
+        # Numéro local (8 chiffres au Burkina) ou déjà international, comme renvoyé par l’API.
+        number = normalize_phone(compact, sender) or (
+            compact.lstrip("+") if re.fullmatch(r"\+?[1-9]\d{9,14}", compact) else None)
+        if number is None:
+            raise HTTPException(422, "Numéro du client non reconnu. Écris 8 chiffres au Burkina, ou l’indicatif.")
+        data["client_phone"] = number
+    elif not phone:
+        data["client_phone"] = None
+    try:
+        return Draft.model_validate(data)
+    except (ValidationError, ValueError):
+        raise HTTPException(422, "Certaines informations sont invalides. Vérifie les montants et la date.") from None
+
+
+def _draft_view(draft):
+    return {"draft": draft.model_dump(mode="json"), "balance": draft.balance,
+            "missing": [field for field in REQUIRED if getattr(draft, field) in (None, "")],
+            "question": draft.question()}
+
+
+async def _ai(call, failure):
+    from .clients import MediaError
+
+    try:
+        return await call
+    except MediaError as error:
+        raise HTTPException(422, str(error)) from None
+    except (ValueError, httpx.HTTPError):
+        raise HTTPException(502, failure) from None
 
 # Ordre alphabétique du nom de famille, comme « Mes accords » dans WhatsApp.
 FAMILY_ORDER = ("lower(COALESCE(NULLIF(a.data::jsonb->>'client_family_name',''),"
@@ -221,27 +290,119 @@ def install_mobile(app):
                 items.append(item)
         return {"items": items, "has_more": len(rows) > 25, "page": page}
 
-    @router.get("/agreements/{identifier}")
-    async def agreement(request: Request, identifier: str, page: int = Query(1, ge=1)):
-        sender = owner(request)
-        store = request.app.state.store
+    def detail(store, sender, identifier, page=1):
         with store.lock:
             row = store.get_agreement(sender, identifier)
             if not row:
                 raise HTTPException(404, "Accord introuvable")
             history = store.payment_history(sender, identifier, offset=(page - 1) * 25, limit=26)
-        today = datetime.now(ZoneInfo("Africa/Ouagadougou")).date()
+        today = datetime.now(TODAY_ZONE).date()
         # Échéancier avec statut calculé côté serveur : paid, late ou due, comme dans WhatsApp.
         schedule = [
             {**item, "due_date": item["due_date"].isoformat() if item["due_date"] else None}
             for item in schedule_status(row, row.get("paid"), today)
         ]
-        return {**row, "client": row.get("client") or "Client non renseigné",
+        return {**row, "draft": Draft.of(row).model_dump(mode="json"),
+                "client": row.get("client") or "Client non renseigné",
                 "client_display": display_name(row.get("client"), row.get("client_family_name")),
                 "schedule": schedule,
                 "late": is_late(row, row.get("paid"), row.get("total"), row.get("due_date"), today),
                 "product": row.get("product") or "Produit non renseigné",
                 "payments": history[:25], "has_more": len(history) > 25, "page": page}
+
+    def share(row, message=None):
+        """Message prêt pour le client ; le lien WhatsApp seulement si son numéro est connu."""
+        from .client_copy import client_copy, share_link
+
+        made_on = datetime.fromtimestamp(row["created_at"], TODAY_ZONE).date()
+        body = message or client_copy(row, row["reference"], made_on)
+        return {"message": body, "url": share_link(row, row["reference"], made_on, body)}
+
+    @router.get("/agreements/{identifier}")
+    async def agreement(request: Request, identifier: str, page: int = Query(1, ge=1)):
+        sender = owner(request)
+        return detail(request.app.state.store, sender, identifier, page)
+
+    @router.post("/drafts")
+    async def draft(request: Request, body: DraftRequest):
+        """Récit ou correction écrite -> brouillon à vérifier. Rien n’est enregistré."""
+        from .conversation import extract_draft
+
+        sender = owner(request)
+        current = _validated(body.draft, sender).model_dump(mode="json") if body.draft else {}
+        result = await _ai(
+            extract_draft(request.app.state.intelligence, body.text, current, sender),
+            "Impossible de préparer le résumé. Réessaie ou remplis les champs.",
+        )
+        return _draft_view(result)
+
+    @router.post("/agreements", status_code=201)
+    async def create(request: Request, body: CreateRequest, response: Response):
+        sender = owner(request)
+        draft = _validated(body.draft, sender)
+        if draft.question():
+            raise HTTPException(422, draft.question())
+        agreement = {"id": body.id, **draft.model_dump(mode="json"), "language": "french"}
+        store = request.app.state.store
+        try:
+            created = store.create_agreement(sender, agreement)
+        except ValueError:
+            raise HTTPException(409, "Cet accord existe déjà.") from None
+        if not created:
+            response.status_code = 200  # même identifiant rejoué : l’accord est déjà enregistré
+        # Le message client part des données brutes (pas des libellés « non renseigné »).
+        return {"agreement": detail(store, sender, body.id), "share": share(store.get_agreement(sender, body.id))}
+
+    @router.post("/agreements/{identifier}/preview")
+    async def preview_update(request: Request, identifier: str, body: UpdatePreviewRequest):
+        """Ce qui a changé, dit en une phrase -> aperçu avant/après. Rien n’est enregistré."""
+        from .conversation import Conversation, merge_update
+
+        sender = owner(request)
+        row = request.app.state.store.get_agreement(sender, identifier)
+        if row is None:
+            raise HTTPException(404, "Accord introuvable")
+        before = Draft.of(row)
+        current = _validated(body.after, sender) if body.after else before
+        after = await _ai(
+            merge_update(request.app.state.intelligence, body.text, current, sender),
+            "Je n’ai pas compris cette mise à jour. Redis ce qui a changé.",
+        )
+        if after.question():
+            raise HTTPException(422, after.question())
+        if (after.paid or 0) < (before.paid or 0):
+            raise HTTPException(422, "Une mise à jour ne peut pas diminuer le montant déjà payé.")
+        changes = [line.replace("*", "") for line in Conversation._changes(before, after)[1:]]
+        return {"before": before.model_dump(mode="json"), "after": after.model_dump(mode="json"),
+                "balance": after.balance, "payment": ((after.paid or 0) - (before.paid or 0)) or None,
+                "changes": changes}
+
+    @router.post("/agreements/{identifier}/updates")
+    async def update(request: Request, identifier: str, body: UpdateRequest):
+        from .conversation import update_message
+
+        sender = owner(request)
+        store = request.app.state.store
+        row = store.get_agreement(sender, identifier)
+        if row is None:
+            raise HTTPException(404, "Accord introuvable")
+        before, after = _validated(body.before, sender), _validated(body.after, sender)
+        if after.question():
+            raise HTTPException(422, after.question())
+        if (after.paid or 0) < (before.paid or 0):
+            raise HTTPException(422, "Une mise à jour ne peut pas diminuer le montant déjà payé.")
+        operation = {"_operation": "agreement_update", "id": body.id, "agreement_id": row["id"],
+                     "before": before.model_dump(mode="json"), "after": after.model_dump(mode="json")}
+        try:
+            store.update_agreement(sender, operation)
+        except ValueError:
+            current = store.get_agreement(sender, identifier)
+            # Même demande rejouée après une coupure : déjà appliquée, pas d’erreur.
+            if current is None or Draft.of(current) != after:
+                raise HTTPException(409, "L’accord a changé entre-temps. Recharge-le et recommence.") from None
+        raw = store.get_agreement(sender, identifier)
+        message = update_message(raw, raw["reference"], before, after)
+        return {"agreement": detail(store, sender, identifier), "share": share(raw, message) if message else None}
 
     @app.middleware("http")
     async def mobile_privacy(request, call_next):

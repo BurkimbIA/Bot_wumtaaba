@@ -72,7 +72,7 @@ async def test_french_asks_client_once_then_short_summary(setup):
     ai.extract.return_value = Draft(client="Awa")
     state, replies, agreement = await bot.handle("alice", msg("Awa"), {"mode": "draft", "language": "french"})
     # Même question unique qu’en mooré, en texte : nom et numéro, ou contact.
-    assert state["asking"] == "client" and "Qui est le client" in str(replies)
+    assert state["asking"] == "client" and "Quel nom veux-tu noter" in str(replies)
     assert not any(r["type"] == "audio" for r in replies)
     state, replies, _ = await bot.handle("alice", button("skip:client"), state)
     body = replies[-1]["interactive"]["body"]["text"]
@@ -142,7 +142,7 @@ async def test_key_points_then_client_question_and_confirmation_without_phone():
     ai.extract.return_value = Draft(key_points="Livraison à préciser avec Salif.")
     bot = Conversation(Settings(public_access=True), AsyncMock(), ai, AsyncMock())
     state, replies, agreement = await bot._extract("message incomplet", {"mode": "draft"}, [])
-    assert agreement is None and "Qui est le client" in str(replies)
+    assert agreement is None and "Quel nom veux-tu noter" in str(replies)
     state, _, _ = await bot.handle("alice", button("skip:client"), state)
     state, _, agreement = await bot.handle("alice", button("confirm:" + state["confirmation"]), state)
     assert agreement["key_points"] == "Livraison à préciser avec Salif."

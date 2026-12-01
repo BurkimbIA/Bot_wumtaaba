@@ -1,8 +1,7 @@
 """Consignes vocales fixes du parcours mooré.
 
-Chaque consigne est un enregistrement humain rangé dans ``prompts/moore/<clé>.mp3``.
-Les fichiers livrés sont provisoires (voix française de synthèse) : les remplacer par
-les enregistrements mooré, même nom de fichier, sans changer le code.
+Les fichiers audio disponibles se trouvent dans ``prompts/moore/<clé>.mp3``.
+Chaque vocal est accompagné de sa consigne écrite.
 """
 
 from pathlib import Path
@@ -17,8 +16,11 @@ PROMPTS = {
         "🎙️ Raconte ta vente dans un vocal.",
     ),
     "ask_client": (
-        "Qui est le client ? Écris son nom et son numéro, ou partage son contact WhatsApp.",
-        "❓ Nom et numéro du client, ou partage son contact",
+        "Quel nom veux-tu noter pour reconnaître ce client dans ton carnet ? Son nom suffit. "
+        "Pour lui envoyer une copie depuis ton WhatsApp, tu peux ajouter son numéro avec son accord. "
+        "Tu peux aussi appuyer sur « Passer ».",
+        "Le nom seul suffit. Avec son accord, ajoute son numéro pour lui envoyer une copie "
+        "depuis ton WhatsApp. Tu peux aussi appuyer sur « Passer ».",
     ),
     "paid_exceeds": (
         "Ce qui est payé dépasse le prix. Redis le prix ou le montant payé.",

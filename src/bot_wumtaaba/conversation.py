@@ -50,6 +50,14 @@ def phone_in_story(body: str, sender: str = "") -> str | None:
     return None
 
 
+WELCOME = (
+    "Bonjour 👋 Je suis Wuumtaaba, l’assistant de BurkimbIA. "
+    "Raconte-moi ta vente à crédit, par écrit ou en vocal, en français ou en mooré. "
+    "Tu vérifies le résumé, puis tu décides si tu veux enregistrer l’accord.\n\n"
+    "Pour essayer, choisis « Nouvel accord » et prends un exemple inventé, sans donner de numéro."
+)
+
+
 class Conversation:
     def __init__(self, settings, whatsapp, intelligence, store, media=None, burkimbia=None):
         self.settings = settings
@@ -220,7 +228,7 @@ class Conversation:
                     menu(
                         "Brouillon annulé. Que souhaites-tu faire ?"
                         if state
-                        else "*Wuumtaaba* 🌿\nTon carnet d’accords. Que souhaites-tu faire ?"
+                        else WELCOME
                     )
                 ],
                 None,
@@ -264,7 +272,13 @@ class Conversation:
                     number = normalize_phone("+" + wa_id if wa_id else phone.get("phone") or "", sender)
                     if number:
                         return await self._set_client(state, message, name, number)
-            return state, [text("Ce contact n’a pas de numéro utilisable. Envoie le nom et le numéro du client.")], None
+            if asking_client:
+                return state, [buttons(
+                    "Ce contact n’a pas de numéro utilisable. Écris simplement le nom du client "
+                    "ou appuie sur « Passer ».",
+                    [("skip:client", "Passer"), ("new", "Recommencer")],
+                )], None
+            return state, [text("Ce contact n’a pas de numéro utilisable. Tu peux continuer ton récit sans numéro.")], None
         if body and asking_client and state.get("draft") is not None:
             # Réponse écrite à « qui est le client ? » : nom et numéro lus sans modèle.
             name, raw_phone = split_name_and_phone(body)
@@ -274,8 +288,9 @@ class Conversation:
                     state,
                     [
                         buttons(
-                            "Numéro non reconnu. Écris le nom puis 8 chiffres (ex. Awa 70 12 34 56), "
-                            "ou le numéro avec l’indicatif (+226…), ou partage le contact.",
+                            "Numéro non reconnu. Le nom seul suffit, ou tu peux appuyer sur « Passer ». "
+                            "Si le client est d’accord, écris les 8 chiffres de son numéro au Burkina "
+                            "ou ajoute l’indicatif pour un autre pays.",
                             [("skip:client", "Passer"), ("new", "Recommencer")],
                         )
                     ],
@@ -556,7 +571,7 @@ class Conversation:
                 [text("Ce bouton n’est plus disponible. Écris « menu » pour reprendre.")],
                 None,
             )
-        return state, [menu("Choisis une action, ou envoie un vocal à transcrire.")], None
+        return state, [menu(WELCOME)], None
 
     async def _extract(self, body, state, replies, message=None, sender=""):
         # Toute correction invalide le bouton du résumé précédent.

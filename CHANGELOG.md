@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Changed
+- Accueil WhatsApp : Wuumtaaba présente BurkimbIA et propose un essai sans coordonnées. La demande de contact explique que le nom suffit et que le numéro permet au commerçant d’envoyer une copie avec l’accord du client. Le vocal mooré précise que le nom suffit et que le numéro peut être ajouté avec l’accord du client.
 - Parcours mooré : plus de vocal d’accueil après le choix de la langue, une courte consigne écrite suffit. La consigne « nom et numéro du client » est enregistrée par une voix humaine en mooré.
 
 ### Added

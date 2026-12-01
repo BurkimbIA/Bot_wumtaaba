@@ -233,22 +233,47 @@ class Store:
             elif agreement and agreement.get("_operation") == "agreement_update":
                 self._update_agreement(sender, agreement, message_id)
             elif agreement:
-                self.db.execute(
-                    "INSERT INTO agreements(id,sender,data,created_at) VALUES(%s,%s,%s,%s)",
-                    (agreement["id"], sender, json.dumps(agreement), now),
-                )
-                normalize_agreement(self.db, agreement["id"], sender, agreement, now, now)
-                if agreement.get("paid") is not None and agreement["paid"] > 0:
-                    self.db.execute("INSERT INTO payments VALUES(%s,%s,%s,%s,%s,%s,%s)", (
-                        "advance:" + agreement["id"], agreement["id"], agreement["paid"],
-                        "initial", sender, None, now))
-                self._audit("agreement_created", agreement["id"], {"sender": sender})
+                self._insert_agreement(sender, agreement, now)
             # Les sorties héritent de la date du message entrant, pour la fenêtre Meta.
             received_at = min(now, int(json.loads(row["message"]).get("timestamp", now)))
             for reply in replies:
                 self.queue_outbox(sender, reply, message_id, received_at)
             self.db.execute("UPDATE inbox SET status='done',error=NULL WHERE id=%s", (message_id,))
             self.db.execute("UPDATE messages SET status='done' WHERE id=%s", ("in:" + message_id,))
+
+    def _insert_agreement(self, sender, agreement, now, channel="whatsapp"):
+        """L’appelant tient la transaction ; même écriture pour WhatsApp et l’application."""
+        self.db.execute(
+            "INSERT INTO agreements(id,sender,data,created_at) VALUES(%s,%s,%s,%s)",
+            (agreement["id"], sender, json.dumps(agreement), now),
+        )
+        normalize_agreement(self.db, agreement["id"], sender, agreement, now, now)
+        if agreement.get("paid") is not None and agreement["paid"] > 0:
+            self.db.execute("INSERT INTO payments VALUES(%s,%s,%s,%s,%s,%s,%s)", (
+                "advance:" + agreement["id"], agreement["id"], agreement["paid"],
+                "initial", sender, None, now))
+        details = {"sender": sender} if channel == "whatsapp" else {"sender": sender, "channel": channel}
+        self._audit("agreement_created", agreement["id"], details)
+
+    def create_agreement(self, sender, agreement, channel="mobile"):
+        """Accord saisi hors WhatsApp. Rejouer le même identifiant ne crée pas de doublon.
+
+        Retourne False si l’identifiant existe déjà pour ce commerçant ; ValueError s’il appartient à un autre.
+        """
+        with self.lock, self.db:
+            self.db.execute("SELECT pg_advisory_xact_lock(hashtext('wuumtaaba:payments'))")
+            existing = self.db.execute("SELECT sender FROM agreements WHERE id=%s", (agreement["id"],)).fetchone()
+            if existing:
+                if existing[0] != sender:
+                    raise ValueError("Identifiant d’accord déjà utilisé")
+                return False
+            self._insert_agreement(sender, agreement, time.time(), channel)
+            return True
+
+    def update_agreement(self, sender, operation):
+        """Mise à jour confirmée hors WhatsApp, dans sa propre transaction."""
+        with self.lock, self.db:
+            self._update_agreement(sender, operation)
 
     def retry_inbox(self, message_id, error):
         with self.lock, self.db:

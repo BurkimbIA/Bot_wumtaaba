@@ -50,6 +50,45 @@ def phone_in_story(body: str, sender: str = "") -> str | None:
     return None
 
 
+async def extract_draft(intelligence, body: str, current: dict, sender: str = "") -> Draft:
+    """Récit ou correction -> brouillon ; partagé par WhatsApp et l’application."""
+    draft = await intelligence.extract(body, current)
+    if not draft.client_phone:
+        # Gemini n’invente pas d’indicatif : le code reconnaît un numéro local écrit dans le récit.
+        number = phone_in_story(body, sender)
+        if number:
+            draft = Draft.model_validate({**draft.model_dump(mode="json"), "client_phone": number})
+    return draft
+
+
+async def merge_update(intelligence, body: str, current: Draft, sender: str = "") -> Draft:
+    """Ce qui a changé, appliqué à l’état courant ; ValueError si le résultat est invalide."""
+    draft, payment = await intelligence.extract_update(body, current.model_dump(mode="json"))
+    data = draft.model_dump(mode="json")
+    # Gemini n’invente pas d’indicatif : un numéro local dicté est reconnu par le code.
+    number = phone_in_story(body, sender)
+    if number and number != current.client_phone:
+        data["client_phone"] = number
+    elif not draft.client_phone:
+        data["client_phone"] = current.client_phone
+    if payment:
+        data["paid"] = (draft.paid or 0) + payment
+        if draft.total is None and draft.remaining is not None:
+            data["remaining"] = max(0, draft.remaining - payment)
+    return Draft.model_validate(data)
+
+
+def update_message(updated: dict, reference: str, before: Draft, after: Draft) -> str | None:
+    """Message prêt pour le client après une mise à jour ; None si rien ne le concerne."""
+    received = (after.paid or 0) - (before.paid or 0) or None
+    changed = any(
+        getattr(before, field) != getattr(after, field)
+        for field in Draft.model_fields
+        if field not in {"paid", "remaining", "key_points"}
+    )
+    return update_copy(updated, reference, received, changed) if received or changed else None
+
+
 WELCOME = (
     "Bonjour 👋 Je suis Wuumtaaba, l’assistant de BurkimbIA. "
     "Raconte-moi ta vente à crédit, par écrit ou en vocal, en français ou en mooré. "
@@ -583,7 +622,7 @@ class Conversation:
             # Une réponse courte (« Awa », « demain ») n’a de sens qu’avec la question posée.
             body = f"Réponse à la question « {PROMPTS[FIELD_PROMPTS[asking]][0]} » : {body}"
         try:
-            draft = await self.intelligence.extract(body, state.get("draft", {}))
+            draft = await extract_draft(self.intelligence, body, state.get("draft", {}), sender)
         except MediaError as error:
             return state, replies + [text(str(error))], None
         except (ValueError, httpx.HTTPError):
@@ -598,11 +637,6 @@ class Conversation:
                 ],
                 None,
             )
-        if not draft.client_phone:
-            # Gemini n’invente pas d’indicatif : le code reconnaît un numéro local écrit dans le récit.
-            number = phone_in_story(body, sender)
-            if number:
-                draft = Draft.model_validate({**draft.model_dump(mode="json"), "client_phone": number})
         state["draft"] = draft.model_dump(mode="json")
         return await self._next(draft, state, replies, message or {})
 
@@ -640,12 +674,6 @@ class Conversation:
                 None,
             )
         before, after = Draft.model_validate(state["before"]), Draft.model_validate(pending["after"])
-        received = (after.paid or 0) - (before.paid or 0) or None
-        changed = any(
-            getattr(before, field) != getattr(after, field)
-            for field in Draft.model_fields
-            if field not in {"paid", "remaining", "key_points"}
-        )
         operation = {
             "_operation": "agreement_update",
             "id": pending["token"],
@@ -655,13 +683,14 @@ class Conversation:
         }
         updated = {**row, **pending["after"]}
         share = None
-        if received or changed:
+        message = update_message(updated, row["reference"], before, after)
+        if message:
             made_on = datetime.fromtimestamp(row["created_at"], ZoneInfo("Africa/Ouagadougou")).date()
             share = send_to_client_button(
                 updated,
                 row["reference"],
                 made_on,
-                message=update_copy(updated, row["reference"], received, changed),
+                message=message,
                 intro="📤 Préviens ton client : le message est déjà écrit, il te reste à appuyer sur Envoyer.",
             )
         return (
@@ -688,7 +717,7 @@ class Conversation:
         # Plusieurs vocaux à la suite s’additionnent jusqu’à la confirmation.
         current = Draft.model_validate(state["update"]["after"]) if state.get("update") else before
         try:
-            draft, payment = await self.intelligence.extract_update(body, current.model_dump(mode="json"))
+            after = await merge_update(self.intelligence, body, current, sender)
         except MediaError as error:
             return state, replies + [text(str(error))], None
         except (ValueError, httpx.HTTPError):
@@ -697,21 +726,6 @@ class Conversation:
                 replies + [text("Je n’ai pas compris cette mise à jour. Redis ce qui a changé. Rien n’a été modifié.")],
                 None,
             )
-        data = draft.model_dump(mode="json")
-        # Gemini n’invente pas d’indicatif : un numéro local dicté est reconnu par le code.
-        number = phone_in_story(body, sender)
-        if number and number != current.client_phone:
-            data["client_phone"] = number
-        elif not draft.client_phone:
-            data["client_phone"] = current.client_phone
-        if payment:
-            data["paid"] = (draft.paid or 0) + payment
-            if draft.total is None and draft.remaining is not None:
-                data["remaining"] = max(0, draft.remaining - payment)
-        try:
-            after = Draft.model_validate(data)
-        except ValueError:
-            return state, replies + [text("Je n’ai pas compris cette mise à jour. Redis ce qui a changé.")], None
         if after.question():
             return state, replies + await self._voice("paid_exceeds", state), None
         if (after.paid or 0) < (before.paid or 0):

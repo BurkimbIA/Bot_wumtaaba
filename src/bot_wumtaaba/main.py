@@ -160,8 +160,10 @@ def create_app(settings: Settings | None = None, *, run_worker=True) -> FastAPI:
         async with httpx.AsyncClient(timeout=30, follow_redirects=False) as http:
             whatsapp = WhatsApp(settings, http)
             app.state.media = media = MediaStore(settings, http)
-            burkimbia = BurkimbIA(settings, http, app.state.model_bridge)
-            legacy = Conversation(settings, whatsapp, Intelligence(settings, http), store, media, burkimbia)
+            app.state.burkimbia = burkimbia = BurkimbIA(settings, http, app.state.model_bridge)
+            # Partagée avec l’API mobile : même extraction que WhatsApp.
+            app.state.intelligence = intelligence = Intelligence(settings, http)
+            legacy = Conversation(settings, whatsapp, intelligence, store, media, burkimbia)
             conversation = PortalConversation(settings, whatsapp, burkimbia, store, legacy, media)
 
             async def worker():
@@ -210,7 +212,7 @@ def create_app(settings: Settings | None = None, *, run_worker=True) -> FastAPI:
 
     app = FastAPI(
         title="Wuumtaaba",
-        version="0.7.0",
+        version="0.8.0",
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,

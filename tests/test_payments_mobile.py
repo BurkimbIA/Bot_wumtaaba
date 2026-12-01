@@ -277,7 +277,7 @@ def test_mobile_filters_pagination_and_payment_refresh(api):
     )
 
 
-def test_expired_pairing_code_and_no_mobile_financial_write(api):
+def test_expired_pairing_code_and_no_free_field_write(api):
     client, store = api
     op, code = pairing_operation(OWNER)
     op["expires_at"] = time.time() - 1
@@ -285,7 +285,8 @@ def test_expired_pairing_code_and_no_mobile_financial_write(api):
         apply_mobile_operation(store.db, OWNER, op)
     assert client.post("/mobile/v1/session", json={"code": code}).status_code == 401
     headers, _ = session(client, store)
-    assert client.post("/mobile/v1/agreements", json={}, headers=headers).status_code == 405
+    # La saisie passe par des routes validées (voir test_mobile_write) ; un corps vide est refusé.
+    assert client.post("/mobile/v1/agreements", json={}, headers=headers).status_code == 422
     assert (
         client.post(
             "/mobile/v1/agreements/" + IDENTIFIER, json={"paid": 75000}, headers=headers

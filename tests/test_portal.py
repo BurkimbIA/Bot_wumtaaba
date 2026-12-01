@@ -37,7 +37,7 @@ def setup(make_store, media):
     store.close()
 
 
-@pytest.mark.parametrize("command", ["menu", "bonjour", "salut", "accueil", "wuumtaaba", "wumtaaba"])
+@pytest.mark.parametrize("command", ["menu", "bonjour", "bonsoir", "salut", "accueil", "wuumtaaba", "wumtaaba"])
 async def test_direct_carnet_menu(setup, command):
     state, replies, op = await setup.bot.handle(OWNER, message(command), {})
     assert state == {"portal": "wuumtaaba", "legacy": {}}

@@ -1,8 +1,7 @@
 """Consignes vocales fixes du parcours mooré.
 
-Chaque consigne est un enregistrement humain rangé dans ``prompts/moore/<clé>.mp3``.
-Les fichiers livrés sont provisoires (voix française de synthèse) : les remplacer par
-les enregistrements mooré, même nom de fichier, sans changer le code.
+Les fichiers audio disponibles se trouvent dans ``prompts/moore/<clé>.mp3``.
+Chaque vocal est accompagné de sa consigne écrite.
 """
 
 from pathlib import Path

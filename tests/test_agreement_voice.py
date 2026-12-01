@@ -97,7 +97,7 @@ async def test_moore_audio_direct_transcription_translation_and_extraction(setup
     s.ai.extract.assert_awaited_once_with(s.bia.translate.return_value, {})
     # La transcription et la traduction ne sont plus montrées en mooré.
     assert "Texte mooré issu du vocal" not in str(replies) and "Traduction" not in str(replies)
-    assert replies[0]["type"] == "audio" and state["asking"] == "client"
+    assert all(r["type"] != "audio" for r in replies) and state["asking"] == "client"
     assert "skip:client" in str(replies) and "confirmation" not in state
     state, replies, op = await s.bot.handle("owner", msg("+226 70 12 34 56"), state)
     assert state["confirmation"] and op is None and s.store.list_agreements("owner") == []
@@ -162,13 +162,13 @@ async def test_moore_text_and_correction_failure_invalidate_previous_summary(set
     assert op is None and "expiré" in str(replies)
 
 
-async def test_moore_complete_draft_uses_prerecorded_review_without_synthesis(setup):
+async def test_moore_complete_draft_shows_text_review_without_synthesis(setup):
     s = setup
     s.ai.extract.return_value = s.draft.model_copy(update={"client_phone": "22670123456"})
     state = await begin(s)
     state, replies, op = await s.bot.handle("owner", msg("Description"), state)
     assert op is None and state["confirmation"]
-    assert replies[0]["type"] == "audio" and "_local_audio" not in replies[0]
+    assert all(r["type"] != "audio" for r in replies) and "_local_audio" not in str(replies)
     s.bia.synthesize.assert_not_called()
     s.ai.synthesize_french.assert_not_called()
     body = replies[-1]["interactive"]["body"]["text"]
@@ -176,7 +176,7 @@ async def test_moore_complete_draft_uses_prerecorded_review_without_synthesis(se
     titles = [b["reply"]["title"] for b in replies[-1]["interactive"]["action"]["buttons"]]
     assert titles == ["✅ Enregistrer", "🔁 Recommencer"]
     _, replies, agreement = await s.bot.handle("owner", click("confirm:" + state["confirmation"]), state)
-    assert agreement["language"] == "moore" and replies[0]["type"] == "audio"
+    assert agreement["language"] == "moore" and all(r["type"] != "audio" for r in replies)
     s.bia.synthesize.assert_not_called()
 
 
@@ -186,8 +186,8 @@ async def test_moore_asks_client_once_for_name_and_phone_together(setup):
     s.ai.extract.return_value = Draft(product="riz")
     state = await begin(s)
     state, replies, _ = await s.bot.handle("owner", msg("riz"), state)
-    assert state["asking"] == "client" and replies[0]["type"] == "audio"
-    assert "Le nom seul suffit" in str(replies)
+    assert state["asking"] == "client" and all(r["type"] != "audio" for r in replies)
+    assert "Son nom suffit" in str(replies)
     s.ai.extract.reset_mock()
     state, replies, _ = await s.bot.handle("owner", msg("Moussa Sankara, tel : 70 12 34 56"), state)
     s.ai.extract.assert_not_called()
@@ -426,7 +426,7 @@ async def test_partial_moore_voice_asks_missing_fields_instead_of_summary(setup)
         "owner", {"id": "partial-voice", "type": "audio", "audio": {"id": "123"}}, state
     )
     assert op is None and "confirmation" not in state and state["asking"] == "client"
-    assert "Le nom seul suffit" in str(replies) and "Non renseigné" not in str(replies)
+    assert "Son nom suffit" in str(replies) and "Non renseigné" not in str(replies)
 
 
 async def test_partial_readback_keeps_unknown_amounts_unknown(setup):
@@ -499,8 +499,8 @@ async def test_review_without_amounts_shows_no_question_marks(setup):
     assert "?" not in body.replace("Prix non précisé.", "")
     assert "📝 Salif prend 10 téléphones" in body and "• 13/12/2026 · le reste" in body
     _, replies, op = await s.bot.handle("owner", click("confirm:" + state["confirmation"]), state)
-    # Confirmation mooré courte : vocal + une ligne, sans consigne de rappel inutile.
-    assert replies[0]["type"] == "audio" and "Aucun rappel" not in str(replies) and op
+    # Confirmation mooré courte, en texte, sans consigne de rappel inutile.
+    assert all(r["type"] != "audio" for r in replies) and "Aucun rappel" not in str(replies) and op
 
 
 @pytest.mark.parametrize("language", ["french", "moore"])

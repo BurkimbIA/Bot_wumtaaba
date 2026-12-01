@@ -16,7 +16,7 @@ from .domain import Draft, buttons, chunks, display_name, menu, money_line, text
 from .media import archive_audio, join_voice_parts
 from .mobile import pairing_operation
 from .client_copy import send_to_client_button, update_copy
-from .voice_prompts import FIELD_PROMPTS, PROMPTS, caption, missing_field, prompt_audio, split_name_and_phone
+from .voice_prompts import FIELD_PROMPTS, PROMPTS, caption, missing_field, split_name_and_phone
 
 
 def normalize_phone(value: str, sender: str = "") -> str | None:
@@ -396,14 +396,13 @@ class Conversation:
             }
             reference = "WT-" + token[:8].upper()
             if state.get("mode") == "draft":
-                # Une ligne (+ vocal en mooré) ; la consigne ACCEPTER seulement si des rappels sont possibles.
+                # Une ligne ; la consigne ACCEPTER seulement si des rappels sont possibles.
                 line = f"✅ Accord enregistré · {reference}"
                 if draft.client_phone and draft.due_date and draft.balance:
                     line += f"\nPour les rappels, le client envoie : ACCEPTER {reference}"
-                voice = (await self._voice("saved", state))[:1] if state.get("language") == "moore" else []
                 today = datetime.now(ZoneInfo("Africa/Ouagadougou")).date()
                 share = send_to_client_button(agreement, reference, today)
-                return {}, voice + [text(line)] + ([share] if share else []) + [menu()], agreement
+                return {}, [text(line)] + ([share] if share else []) + [menu()], agreement
             saved = []
             return (
                 {},
@@ -665,11 +664,9 @@ class Conversation:
                 message=update_copy(updated, row["reference"], received, changed),
                 intro="📤 Préviens ton client : le message est déjà écrit, il te reste à appuyer sur Envoyer.",
             )
-        voice = (await self._voice("saved", state))[:1] if state.get("language") == "moore" else []
         return (
             {},
-            voice
-            + [text(f"✅ Accord mis à jour · {row['reference']}")]
+            [text(f"✅ Accord mis à jour · {row['reference']}")]
             + ([share] if share else [])
             + [buttons("Que souhaites-tu faire ?", [("detail:" + row["id"], "Voir l’accord"), ("list:0", "Mes accords")])],
             operation,
@@ -771,13 +768,8 @@ class Conversation:
         return lines if len(lines) > 1 else []
 
     async def _voice(self, key, state=None):
-        """Mooré : consigne enregistrée + légende courte. Français : la phrase en texte."""
-        if state is not None and state.get("language") != "moore":
-            return [text(PROMPTS[key][0])]
-        try:
-            return [await prompt_audio(self.whatsapp, key), text(caption(key))]
-        except (MediaError, ValueError, OSError, httpx.HTTPError):
-            return [text(PROMPTS[key][0])]
+        """Consigne du parcours, en texte dans les deux langues (plus de vocal préenregistré)."""
+        return [text(PROMPTS[key][0])]
 
     async def _set_client(self, state, message, name, phone, prefer_name=False):
         """Rapproche nom et numéro du brouillon ; la question client n’est plus reposée."""

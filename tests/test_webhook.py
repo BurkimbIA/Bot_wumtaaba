@@ -206,6 +206,61 @@ async def test_typing_dots_stay_visible_until_the_voice_reply(make_store, monkey
 
 
 @pytest.mark.asyncio
+async def test_typing_reactivates_after_each_provider_window(monkeypatch):
+    import bot_wumtaaba.main as main
+
+    elapsed = 0.0
+    active_until = 0.0
+    gaps = []
+    whatsapp = AsyncMock()
+
+    async def typing(message_id):
+        nonlocal active_until
+        if elapsed >= active_until:  # an early request succeeds but has no effect
+            gaps.append(elapsed - active_until)
+            active_until = elapsed + 25
+
+    async def advance(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+        if elapsed >= 360:
+            raise asyncio.CancelledError
+
+    whatsapp.typing.side_effect = typing
+    monkeypatch.setattr(main.asyncio, "sleep", advance)
+    with pytest.raises(asyncio.CancelledError):
+        await main.keep_typing(whatsapp, "wamid.voice")
+    assert len(gaps) == whatsapp.typing.await_count
+    assert max(gaps) <= 0.5
+    assert active_until >= 360  # a multi-step voice job can exceed one provider timeout
+
+
+@pytest.mark.asyncio
+async def test_stalled_typing_request_is_replaced_during_voice_processing(monkeypatch):
+    import bot_wumtaaba.main as main
+
+    monkeypatch.setattr(main, "TYPING_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(main, "TYPING_REQUEST_TIMEOUT_SECONDS", 0.01)
+    whatsapp = AsyncMock()
+    refreshed = asyncio.Event()
+
+    async def typing(message_id):
+        if whatsapp.typing.await_count == 1:
+            await asyncio.Event().wait()  # stalled request to Meta
+        refreshed.set()
+
+    whatsapp.typing.side_effect = typing
+    task = asyncio.create_task(main.keep_typing(whatsapp, "wamid.voice"))
+    try:
+        await asyncio.wait_for(refreshed.wait(), timeout=1)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert whatsapp.typing.await_count >= 2
+
+
+@pytest.mark.asyncio
 async def test_failed_typing_never_blocks_the_voice(make_store):
     store = make_store()
     store.enqueue("voice", "user", {"type": "audio", "id": "wamid.voice"})

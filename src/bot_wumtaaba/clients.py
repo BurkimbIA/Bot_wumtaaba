@@ -43,6 +43,20 @@ class WhatsApp:
         response.raise_for_status()
         return response.json()["messages"][0]["id"]
 
+    async def typing(self, message_id: str) -> None:
+        """Mark the message read and show « en train d'écrire » until the reply (25 s at most)."""
+        response = await self.http.post(
+            f"{self.base}/{self.s.whatsapp_phone_number_id}/messages",
+            headers=self.headers,
+            json={
+                "messaging_product": "whatsapp",
+                "status": "read",
+                "message_id": message_id,
+                "typing_indicator": {"type": "text"},
+            },
+        )
+        response.raise_for_status()
+
     async def upload_audio(self, data: bytes, filename: str, mime: str) -> str:
         """Upload generated audio privately; outbound messages reference its Meta media ID."""
         supported = {

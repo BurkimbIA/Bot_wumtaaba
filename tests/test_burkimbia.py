@@ -198,3 +198,56 @@ async def test_whatsapp_model_for_moore_input_preserves_other_routes(provider, s
         assert await api.translate("Bonjour") == ("Retour Mac" if provider == "mac" else "Retour cloud")
         if provider == "mac":
             assert "model_id" not in bridge.submit.await_args.args[1]
+
+
+async def test_gemini_api_model_skips_the_mac_and_keeps_money_rule(store):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append((request, body))
+        assert request.url.path.endswith("/models/gemini-4-carbon:generateContent")
+        assert request.headers["x-goog-api-key"] == "gemini-secret"
+        assert body["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "medium"}
+        answer = "Laafi" if "inlineData" in body["contents"][0]["parts"][0] else "Bonjour"
+        return httpx.Response(200, json={"candidates": [{"finishReason": "STOP", "content": {"parts": [
+            {"text": "réflexion", "thought": True}, {"text": json.dumps({"text": answer})}]}}]})
+
+    bridge = SimpleNamespace(provider="cloud", store=store, submit=AsyncMock())
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        api = BurkimbIA(settings(moore_neon_enabled=True, gemini_api_key="gemini-secret"), http, bridge)
+        store.set_whatsapp_models("gemini-api/carbon-medium", "gemini-api/carbon-medium")
+        assert await api.transcribe(b"audio", "voix.ogg", "audio/ogg; codecs=opus") == "Laafi"
+        assert await api.translate("Laafi", "moore", "french") == "Bonjour"
+    bridge.submit.assert_not_awaited()
+    audio = seen[0][1]["contents"][0]["parts"][0]["inlineData"]
+    assert audio == {"mimeType": "audio/ogg", "data": base64.b64encode(b"audio").decode()}
+    assert "5 F CFA" in seen[1][1]["contents"][0]["parts"][0]["text"]
+
+
+async def test_gemini_api_failure_is_a_user_safe_media_error(store):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    transport = httpx.MockTransport(lambda request: httpx.Response(500, json={"error": "boom"}))
+    bridge = SimpleNamespace(provider="cloud", store=store, submit=AsyncMock())
+    async with httpx.AsyncClient(transport=transport) as http:
+        api = BurkimbIA(settings(moore_neon_enabled=True, gemini_api_key="gemini-secret"), http, bridge)
+        store.set_whatsapp_models("gemini-api/carbon-medium", "antigravity/neon")
+        with pytest.raises(MediaError, match="API Gemini"):
+            await api.transcribe(b"audio", "voix.ogg", "audio/ogg")
+    bridge.submit.assert_not_awaited()
+
+
+async def test_mime_never_leaks_to_mac_or_cloud_payloads(store):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    bridge = SimpleNamespace(provider="mac", store=store, submit=AsyncMock(return_value={"text": "Laafi"}))
+    async with httpx.AsyncClient() as http:
+        api = BurkimbIA(settings(), http, bridge)
+        assert await api.transcribe(b"audio", "voix.ogg", "audio/ogg") == "Laafi"
+    assert "mime" not in bridge.submit.await_args.args[1]

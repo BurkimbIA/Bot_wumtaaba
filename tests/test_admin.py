@@ -218,5 +218,5 @@ def test_whatsapp_model_selection_is_private_atomic_and_persistent(database):
         status = client.get(path).json()
         assert {key: status[key] for key in chosen} == chosen
         assert status["enabled"] is True
-        assert {opt["id"] for opt in status["options"]} == set(chosen.values())
+        assert {opt["id"] for opt in status["options"]} == {*chosen.values(), "gemini-api/carbon-medium"}
         assert client.get("/admin/api/models").json()["provider"] == "cloud"

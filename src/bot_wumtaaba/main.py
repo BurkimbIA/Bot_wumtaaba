@@ -69,17 +69,26 @@ def incoming_messages(payload: dict, phone_id: str):
             yield minimal
 
 
-TYPING_REFRESH_SECONDS = 20  # WhatsApp hides the dots after 25 s at most.
-TYPING_MAX_SECONDS = 330  # Never longer than the slowest inference timeout.
+# WhatsApp ignores a second indicator during the active 25-second window.
+TYPING_REFRESH_SECONDS = 25.25
+TYPING_REQUEST_TIMEOUT_SECONDS = 4
+TYPING_RETRY_SECONDS = 2
 
 
 async def keep_typing(whatsapp, message_id):
-    """Keep the « en train d'écrire » dots visible until the voice reply is ready; best effort."""
-    deadline = time.monotonic() + TYPING_MAX_SECONDS
-    while time.monotonic() < deadline:
-        with suppress(Exception):
-            await whatsapp.typing(message_id)
-        await asyncio.sleep(TYPING_REFRESH_SECONDS)
+    """Reactivate the dots after expiry. The audio job cancels this task in finally."""
+    retry_delay = TYPING_RETRY_SECONDS
+    while True:
+        try:
+            async with asyncio.timeout(TYPING_REQUEST_TIMEOUT_SECONDS):
+                await whatsapp.typing(message_id)
+        except Exception as exc:
+            logger.warning("typing_refresh_failed kind=%s", type(exc).__name__)
+            await asyncio.sleep(retry_delay)
+            retry_delay = min(2 * retry_delay, TYPING_REFRESH_SECONDS)
+        else:
+            retry_delay = TYPING_RETRY_SECONDS
+            await asyncio.sleep(TYPING_REFRESH_SECONDS)
 
 
 async def process_once(store, conversation, whatsapp, *, settings=None):

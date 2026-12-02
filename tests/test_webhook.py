@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import json
@@ -174,41 +175,44 @@ async def test_provider_outage_after_three_attempts_notifies_user(make_store):
     for _ in range(3):
         store.db.execute("UPDATE inbox SET available_at=0")
         await process_once(store, conversation, whatsapp)
-    # One acknowledgement on the first attempt only, then the outage notice.
-    assert whatsapp.send.await_count == 2
-    assert "Vocal bien reçu" in whatsapp.send.await_args_list[0].args[1]["text"]["body"]
+    assert whatsapp.send.await_count == 1
     assert "indisponible" in whatsapp.send.call_args.args[1]["text"]["body"]
     store.close()
 
 
 @pytest.mark.asyncio
-async def test_audio_is_acknowledged_before_slow_processing(make_store):
+async def test_typing_dots_stay_visible_until_the_voice_reply(make_store, monkeypatch):
+    import bot_wumtaaba.main as main
+
+    monkeypatch.setattr(main, "TYPING_REFRESH_SECONDS", 0.01)
     store = make_store()
     store.enqueue("voice", "user", {"type": "audio", "id": "wamid.voice"})
-    events = []
     conversation, whatsapp = AsyncMock(), AsyncMock()
-    whatsapp.typing.side_effect = lambda *_: events.append("typing")
-    whatsapp.send.side_effect = lambda *_: events.append("send") or "remote-id"
+    whatsapp.send.return_value = "remote-id"
 
     async def handle(*_):
-        events.append("handle")
+        await asyncio.sleep(0.05)  # slow inference: the dots must be refreshed meanwhile
         return {}, [{"type": "text", "text": {"body": "résumé"}}], None
 
     conversation.handle.side_effect = handle
     await process_once(store, conversation, whatsapp)
-    assert events[:3] == ["typing", "send", "handle"]
-    whatsapp.typing.assert_awaited_once_with("wamid.voice")
+    refreshes = whatsapp.typing.await_count
+    assert refreshes >= 2
+    assert {call.args for call in whatsapp.typing.await_args_list} == {("wamid.voice",)}
+    whatsapp.send.assert_awaited_once()  # the reply only, no written acknowledgement
+    await asyncio.sleep(0.03)
+    assert whatsapp.typing.await_count == refreshes  # stopped once processing ended
     store.close()
 
 
 @pytest.mark.asyncio
-async def test_failed_acknowledgement_never_blocks_the_voice(make_store):
+async def test_failed_typing_never_blocks_the_voice(make_store):
     store = make_store()
     store.enqueue("voice", "user", {"type": "audio", "id": "wamid.voice"})
     conversation, whatsapp = AsyncMock(), AsyncMock()
     whatsapp.typing.side_effect = httpx.ConnectError("meta down")
-    whatsapp.send.side_effect = [httpx.ConnectError("meta down"), "remote-id"]
     conversation.handle.return_value = ({}, [{"type": "text", "text": {"body": "résumé"}}], None)
+    whatsapp.send.return_value = "remote-id"
     await process_once(store, conversation, whatsapp)
     conversation.handle.assert_awaited_once()
     store.close()

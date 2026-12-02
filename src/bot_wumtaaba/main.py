@@ -69,17 +69,17 @@ def incoming_messages(payload: dict, phone_id: str):
             yield minimal
 
 
-AUDIO_ACK = "🎧 Vocal bien reçu. Je l’écoute, la réponse arrive dans quelques instants…"
+TYPING_REFRESH_SECONDS = 20  # WhatsApp hides the dots after 25 s at most.
+TYPING_MAX_SECONDS = 330  # Never longer than the slowest inference timeout.
 
 
-async def acknowledge_audio(whatsapp, job):
-    """Visible wait for slow voice processing; best effort, outside the outbox, never retried."""
-    message_id = job["message"].get("id")
-    if message_id:
+async def keep_typing(whatsapp, message_id):
+    """Keep the « en train d'écrire » dots visible until the voice reply is ready; best effort."""
+    deadline = time.monotonic() + TYPING_MAX_SECONDS
+    while time.monotonic() < deadline:
         with suppress(Exception):
             await whatsapp.typing(message_id)
-    with suppress(Exception):
-        await whatsapp.send(job["sender"], text(AUDIO_ACK))
+        await asyncio.sleep(TYPING_REFRESH_SECONDS)
 
 
 async def process_once(store, conversation, whatsapp, *, settings=None):
@@ -89,49 +89,56 @@ async def process_once(store, conversation, whatsapp, *, settings=None):
         store.fail_inbox(job["id"], "expired")
         job = None
     if job:
-        if job["message"].get("type") == "audio" and job["attempts"] == 1:
-            await acknowledge_audio(whatsapp, job)
+        typing = None
+        if job["message"].get("type") == "audio" and job["message"].get("id"):
+            typing = asyncio.create_task(keep_typing(whatsapp, job["message"]["id"]))
         try:
-            state = store.get_session(job["sender"])
-            state, replies, agreement = await conversation.handle(
-                job["sender"], job["message"], state
-            )
-            if settings and settings.whatsapp_agreements_flow_id:
-                replies = flow_replies(store, job["sender"], replies, settings)
-            store.finish_inbox(job["id"], job["sender"], state, replies, agreement)
-        except (MediaError, ValueError) as exc:
-            # Pas de détail provider ni de message utilisateur dans les logs.
-            logger.warning("message_rejected kind=%s", type(exc).__name__)
-            store.finish_inbox(
-                job["id"],
-                job["sender"],
-                store.get_session(job["sender"]),
-                [
-                    text(
-                        "Je n’ai pas pu traiter ce message. Envoie un vocal plus court "
-                        "ou écris les informations. Aucune nouvelle opération enregistrée. "
-                        "Vérifie le solde avant de préparer un nouveau paiement."
-                    )
-                ],
-            )
-        except Exception as exc:  # noqa: BLE001 — frontière worker, logs sans données
-            logger.error("message_failed kind=%s", type(exc).__name__)
-            if job["attempts"] >= 3:
+            try:
                 state = store.get_session(job["sender"])
-                state.pop("confirmation", None)
+                state, replies, agreement = await conversation.handle(
+                    job["sender"], job["message"], state
+                )
+                if settings and settings.whatsapp_agreements_flow_id:
+                    replies = flow_replies(store, job["sender"], replies, settings)
+                store.finish_inbox(job["id"], job["sender"], state, replies, agreement)
+            except (MediaError, ValueError) as exc:
+                # Pas de détail provider ni de message utilisateur dans les logs.
+                logger.warning("message_rejected kind=%s", type(exc).__name__)
                 store.finish_inbox(
                     job["id"],
                     job["sender"],
-                    state,
+                    store.get_session(job["sender"]),
                     [
                         text(
-                            "Le service est momentanément indisponible. Réessaie dans quelques minutes. "
-                            "Aucun nouvel accord n’a été enregistré pour ce message."
+                            "Je n’ai pas pu traiter ce message. Envoie un vocal plus court "
+                            "ou écris les informations. Aucune nouvelle opération enregistrée. "
+                            "Vérifie le solde avant de préparer un nouveau paiement."
                         )
                     ],
                 )
-            else:
-                store.retry_inbox(job["id"], type(exc).__name__)
+            except Exception as exc:  # noqa: BLE001 — frontière worker, logs sans données
+                logger.error("message_failed kind=%s", type(exc).__name__)
+                if job["attempts"] >= 3:
+                    state = store.get_session(job["sender"])
+                    state.pop("confirmation", None)
+                    store.finish_inbox(
+                        job["id"],
+                        job["sender"],
+                        state,
+                        [
+                            text(
+                                "Le service est momentanément indisponible. Réessaie dans quelques minutes. "
+                                "Aucun nouvel accord n’a été enregistré pour ce message."
+                            )
+                        ],
+                    )
+                else:
+                    store.retry_inbox(job["id"], type(exc).__name__)
+        finally:
+            if typing is not None:
+                typing.cancel()
+                with suppress(asyncio.CancelledError):
+                    await typing
     outgoing = store.claim_outbox()
     if outgoing and outgoing.get("category") == "reminder" and (
             (settings is not None and not settings.reminder_enabled)

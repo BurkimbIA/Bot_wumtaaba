@@ -30,7 +30,7 @@ def pieces(value: str, limit=480) -> list[str]:
 
 async def translate_all(api, value, source, target):
     if api is None:
-        raise MediaError("Les modèles BurkimbIA ne sont pas configurés. Réessaie plus tard.")
+        raise MediaError("Les modèles mooré ne sont pas configurés. Réessaie plus tard.")
     return "\n".join(
         [await api.translate(part, source=source, target=target) for part in pieces(value)]
     )

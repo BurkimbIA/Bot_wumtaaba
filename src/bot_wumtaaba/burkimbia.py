@@ -64,7 +64,7 @@ class BurkimbIA:
             return result
         key = self.s.burkimbia_api_key.get_secret_value()
         if not key:
-            raise MediaError("BurkimbIA n’est pas encore configuré. Réessaie plus tard.")
+            raise MediaError("Le traitement des vocaux n’est pas encore configuré. Réessaie plus tard.")
         try:
             async with self.http.stream(
                 "POST",
@@ -75,34 +75,34 @@ class BurkimbIA:
                 follow_redirects=False,
             ) as response:
                 if response.status_code == 429:
-                    raise MediaError("Le quota BurkimbIA est atteint. Réessaie plus tard.")
+                    raise MediaError("Le service est très sollicité. Réessaie plus tard.")
                 if response.status_code in (401, 403):
-                    raise MediaError("L’accès BurkimbIA doit être renouvelé par l’administrateur.")
+                    raise MediaError("L’accès au service doit être renouvelé par l’administrateur.")
                 if response.status_code in (400, 413, 422):
                     raise MediaError(
-                        "BurkimbIA ne peut pas traiter ce contenu. Essaie un texte ou un audio plus court (60 secondes maximum)."
+                        "Ce contenu ne peut pas être traité. Essaie un texte ou un audio plus court (60 secondes maximum)."
                     )
                 if not 200 <= response.status_code < 300:
                     raise MediaError(
-                        "BurkimbIA est momentanément indisponible. Réessaie plus tard."
+                        "Le service est momentanément indisponible. Réessaie plus tard."
                     )
                 data = bytearray()
                 async for chunk in response.aiter_bytes():
                     data.extend(chunk)
                     if len(data) > 24 * 1024 * 1024:
-                        raise MediaError("La réponse BurkimbIA est trop volumineuse.")
+                        raise MediaError("La réponse est trop volumineuse.")
                 result = json.loads(data)
                 if not isinstance(result, dict) or result.get("success") is False:
-                    raise MediaError("BurkimbIA n’a pas pu produire de résultat. Réessaie.")
+                    raise MediaError("Je n’ai pas pu produire de résultat. Réessaie.")
                 return result
         except httpx.TimeoutException:
             raise MediaError(
-                "Le modèle BurkimbIA met trop de temps à répondre. Réessaie dans quelques instants."
+                "Le traitement prend trop de temps. Réessaie dans quelques instants."
             ) from None
         except (httpx.HTTPError, ValueError) as exc:
             if isinstance(exc, MediaError):
                 raise
-            raise MediaError("Réponse BurkimbIA indisponible ou invalide. Réessaie.") from None
+            raise MediaError("Réponse indisponible ou invalide. Réessaie.") from None
 
     async def _gemini(self, route: str, payload: dict, mime: str) -> dict:
         """Direct Gemini API call from Fly: the Mac connector is not needed."""
@@ -124,7 +124,7 @@ class BurkimbIA:
     def _output(result: dict, field: str) -> str:
         text = result.get(field)
         if not isinstance(text, str) or not text.strip() or len(text) > 20000:
-            raise MediaError("BurkimbIA a renvoyé un résultat vide ou invalide.")
+            raise MediaError("Le résultat est vide ou invalide. Réessaie.")
         return text.strip()
 
     async def translate(self, text: str, source: str = "french", target: str = "moore") -> str:
@@ -145,7 +145,7 @@ class BurkimbIA:
         self, data: bytes, filename: str, mime: str, language: str = "moore"
     ) -> str:
         if language != "moore":
-            raise MediaError("Ce modèle de transcription BurkimbIA est destiné au mooré.")
+            raise MediaError("Cette transcription est destinée au mooré.")
         if not data or len(data) > min(self.s.max_audio_bytes, 7 * 1024 * 1024):
             raise MediaError("Envoie un vocal court, de moins de 60 secondes et 7 Mo.")
         result = await self._request(
@@ -162,7 +162,7 @@ class BurkimbIA:
 
     async def synthesize(self, text: str, language: str = "moore") -> tuple[bytes, str, str]:
         if language != "moore":
-            raise MediaError("La synthèse vocale BurkimbIA est destinée au mooré.")
+            raise MediaError("Cette synthèse vocale est destinée au mooré.")
         result = await self._request(
             "/tts",
             {
@@ -173,13 +173,13 @@ class BurkimbIA:
         )
         wav = result.get("wav")
         if not isinstance(wav, str) or not wav:
-            raise MediaError("BurkimbIA n’a pas renvoyé de fichier audio.")
+            raise MediaError("Aucun fichier audio n’a été produit.")
         try:
             audio = base64.b64decode(wav, validate=True)
         except (ValueError, binascii.Error):
-            raise MediaError("Le fichier audio BurkimbIA est invalide.") from None
+            raise MediaError("Le fichier audio produit est invalide.") from None
         if not audio.startswith(b"RIFF") or audio[8:12] != b"WAVE":
-            raise MediaError("Le fichier audio BurkimbIA n’est pas un WAV valide.")
+            raise MediaError("Le fichier audio produit n’est pas un WAV valide.")
         return await encode_whatsapp_audio(audio, "audio/wav")
 
     @property

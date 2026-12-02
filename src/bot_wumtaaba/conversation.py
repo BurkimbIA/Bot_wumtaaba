@@ -90,7 +90,7 @@ def update_message(updated: dict, reference: str, before: Draft, after: Draft) -
 
 
 WELCOME = (
-    "Bonjour 👋 Je suis Wuumtaaba, l’assistant de BurkimbIA. "
+    "Bonjour 👋 Je suis Wuumtaaba. "
     "Raconte-moi ta vente à crédit, par écrit ou en vocal, en français ou en mooré. "
     "Tu vérifies le résumé, puis tu décides si tu veux enregistrer l’accord.\n\n"
     "Pour essayer, choisis « Nouvel accord » et prends un exemple inventé, sans donner de numéro."
@@ -366,7 +366,7 @@ class Conversation:
                         "Les accords sont des notes personnelles, pas une validation du client. "
                         "Les textes sont analysés par Google Gemini. Les vocaux sont traités directement "
                         "et conservés en privé avec leur transcription. La voix française utilise Google Gemini ; "
-                        "le mooré utilise BurkimbIA pour transcrire et traduire avant extraction par Gemini. "
+                        "les vocaux en mooré sont transcrits et traduits avant l’analyse par Gemini. "
                         + (
                             f"Historique conservé {self.settings.retention_days} jours. "
                             if self.settings.retention_days
@@ -543,7 +543,7 @@ class Conversation:
             # Dans un brouillon, la transcription reste interne (archivée, non affichée).
             prefix = [] if state.get("mode") in {"draft", "update"} else chunks(
                 (
-                    "🎙️ *Transcription mooré — BurkimbIA*\n"
+                    "🎙️ *Transcription mooré*\n"
                     if language == "moore"
                     else "🎙️ *Transcription française*\n"
                 )

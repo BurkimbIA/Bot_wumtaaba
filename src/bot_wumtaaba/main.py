@@ -69,6 +69,19 @@ def incoming_messages(payload: dict, phone_id: str):
             yield minimal
 
 
+AUDIO_ACK = "🎧 Vocal bien reçu. Je l’écoute, la réponse arrive dans quelques instants…"
+
+
+async def acknowledge_audio(whatsapp, job):
+    """Visible wait for slow voice processing; best effort, outside the outbox, never retried."""
+    message_id = job["message"].get("id")
+    if message_id:
+        with suppress(Exception):
+            await whatsapp.typing(message_id)
+    with suppress(Exception):
+        await whatsapp.send(job["sender"], text(AUDIO_ACK))
+
+
 async def process_once(store, conversation, whatsapp, *, settings=None):
     """Les erreurs d'envoi ambiguës ne sont pas réessayées automatiquement."""
     job = store.claim_inbox()
@@ -76,6 +89,8 @@ async def process_once(store, conversation, whatsapp, *, settings=None):
         store.fail_inbox(job["id"], "expired")
         job = None
     if job:
+        if job["message"].get("type") == "audio" and job["attempts"] == 1:
+            await acknowledge_audio(whatsapp, job)
         try:
             state = store.get_session(job["sender"])
             state, replies, agreement = await conversation.handle(

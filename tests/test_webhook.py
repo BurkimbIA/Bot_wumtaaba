@@ -174,8 +174,55 @@ async def test_provider_outage_after_three_attempts_notifies_user(make_store):
     for _ in range(3):
         store.db.execute("UPDATE inbox SET available_at=0")
         await process_once(store, conversation, whatsapp)
-    assert whatsapp.send.await_count == 1
+    # One acknowledgement on the first attempt only, then the outage notice.
+    assert whatsapp.send.await_count == 2
+    assert "Vocal bien reçu" in whatsapp.send.await_args_list[0].args[1]["text"]["body"]
     assert "indisponible" in whatsapp.send.call_args.args[1]["text"]["body"]
+    store.close()
+
+
+@pytest.mark.asyncio
+async def test_audio_is_acknowledged_before_slow_processing(make_store):
+    store = make_store()
+    store.enqueue("voice", "user", {"type": "audio", "id": "wamid.voice"})
+    events = []
+    conversation, whatsapp = AsyncMock(), AsyncMock()
+    whatsapp.typing.side_effect = lambda *_: events.append("typing")
+    whatsapp.send.side_effect = lambda *_: events.append("send") or "remote-id"
+
+    async def handle(*_):
+        events.append("handle")
+        return {}, [{"type": "text", "text": {"body": "résumé"}}], None
+
+    conversation.handle.side_effect = handle
+    await process_once(store, conversation, whatsapp)
+    assert events[:3] == ["typing", "send", "handle"]
+    whatsapp.typing.assert_awaited_once_with("wamid.voice")
+    store.close()
+
+
+@pytest.mark.asyncio
+async def test_failed_acknowledgement_never_blocks_the_voice(make_store):
+    store = make_store()
+    store.enqueue("voice", "user", {"type": "audio", "id": "wamid.voice"})
+    conversation, whatsapp = AsyncMock(), AsyncMock()
+    whatsapp.typing.side_effect = httpx.ConnectError("meta down")
+    whatsapp.send.side_effect = [httpx.ConnectError("meta down"), "remote-id"]
+    conversation.handle.return_value = ({}, [{"type": "text", "text": {"body": "résumé"}}], None)
+    await process_once(store, conversation, whatsapp)
+    conversation.handle.assert_awaited_once()
+    store.close()
+
+
+@pytest.mark.asyncio
+async def test_text_messages_get_no_acknowledgement(make_store):
+    store = make_store()
+    store.enqueue("text", "user", {"type": "text", "text": {"body": "Bonjour"}})
+    conversation, whatsapp = AsyncMock(), AsyncMock()
+    conversation.handle.return_value = ({}, [], None)
+    await process_once(store, conversation, whatsapp)
+    whatsapp.typing.assert_not_awaited()
+    whatsapp.send.assert_not_awaited()
     store.close()
 
 

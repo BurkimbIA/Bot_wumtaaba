@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from . import gemini_moore
 from .clients import MediaError
 from .media import encode_whatsapp_audio
 
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
 WHATSAPP_MODELS = {
     "antigravity/neon": "Gemini 4 Neon (Low) · Antigravity via le Mac",
     "antigravity/carbon-low": "Gemini 4 Carbon (Low) · Antigravity via le Mac",
+    "gemini-api/carbon-medium": "Gemini 4 Carbon (Medium) · API Gemini, sans le Mac",
 }
 
 
@@ -40,6 +42,8 @@ class BurkimbIA:
             raise ValueError("BurkimbIA requires an HTTPS API URL without credentials or query.")
 
     async def _request(self, route: str, payload: dict) -> dict:
+        payload = dict(payload)
+        mime = payload.pop("mime", "audio/ogg")  # only the direct Gemini API needs it
         use_whatsapp_model = self.s.moore_neon_enabled and (
             route == "/transcribe" or (route == "/translate" and payload["src_lang"] == "moore")
         )
@@ -50,6 +54,8 @@ class BurkimbIA:
             if use_whatsapp_model:
                 task = "transcription" if route == "/transcribe" else "translation"
                 payload["model_id"] = self.bridge.store.whatsapp_models()[task]
+                if payload["model_id"] in gemini_moore.MODELS:
+                    return await self._gemini(route, payload, mime)
             if route == "/transcribe":
                 payload["language"] = "moore"
             result = await self.bridge.submit(route, payload)
@@ -98,6 +104,16 @@ class BurkimbIA:
                 raise
             raise MediaError("Réponse BurkimbIA indisponible ou invalide. Réessaie.") from None
 
+    async def _gemini(self, route: str, payload: dict, mime: str) -> dict:
+        """Direct Gemini API call from Fly: the Mac connector is not needed."""
+        key, selected = self.s.gemini_api_key.get_secret_value(), payload["model_id"]
+        if route == "/transcribe":
+            audio = base64.b64decode(payload["audio_base64"])
+            return {"text": await gemini_moore.transcribe(
+                self.http, key, selected, audio, mime)}
+        return {"output": await gemini_moore.translate(
+            self.http, key, selected, payload["text"], payload["src_lang"], payload["tgt_lang"])}
+
     @staticmethod
     def _text(text: str) -> str:
         if not isinstance(text, str) or not text.strip() or len(text) > 512:
@@ -137,6 +153,7 @@ class BurkimbIA:
             {
                 "audio_base64": base64.b64encode(data).decode(),
                 "language": "mos",
+                "mime": mime,
                 "model": "bia-transcription-v1",
                 "return_timestamps": False,
             },

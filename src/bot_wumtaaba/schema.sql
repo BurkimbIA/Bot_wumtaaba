@@ -65,10 +65,31 @@ INSERT INTO app_model_config(id, provider, updated_at)
 CREATE TABLE IF NOT EXISTS whatsapp_model_config (
     id INTEGER PRIMARY KEY CHECK(id = 1),
     transcription TEXT NOT NULL DEFAULT 'antigravity/neon'
-        CHECK(transcription IN ('antigravity/neon', 'antigravity/carbon-low')),
+        CONSTRAINT whatsapp_model_config_transcription_check
+        CHECK(transcription IN ('antigravity/neon', 'antigravity/carbon-low', 'gemini-api/carbon-medium')),
     translation TEXT NOT NULL DEFAULT 'antigravity/neon'
-        CHECK(translation IN ('antigravity/neon', 'antigravity/carbon-low')));
+        CONSTRAINT whatsapp_model_config_translation_check
+        CHECK(translation IN ('antigravity/neon', 'antigravity/carbon-low', 'gemini-api/carbon-medium')));
 INSERT INTO whatsapp_model_config(id) VALUES(1) ON CONFLICT DO NOTHING;
+-- Tables created before the Gemini API option keep their old checks until widened once here.
+DO $$
+DECLARE column_name TEXT;
+BEGIN
+    FOREACH column_name IN ARRAY ARRAY['transcription', 'translation'] LOOP
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = 'whatsapp_model_config'::regclass
+              AND conname = 'whatsapp_model_config_' || column_name || '_check'
+              AND pg_get_constraintdef(oid) LIKE '%gemini-api/carbon-medium%'
+        ) THEN
+            EXECUTE format('ALTER TABLE whatsapp_model_config DROP CONSTRAINT IF EXISTS %I',
+                           'whatsapp_model_config_' || column_name || '_check');
+            EXECUTE format('ALTER TABLE whatsapp_model_config ADD CONSTRAINT %I CHECK(%I IN '
+                           '(''antigravity/neon'', ''antigravity/carbon-low'', ''gemini-api/carbon-medium''))',
+                           'whatsapp_model_config_' || column_name || '_check', column_name);
+        END IF;
+    END LOOP;
+END $$;
 
 -- The Mac connector can wait here instead of polling Fly, which lets the machine stop: it writes
 -- last_seen every few seconds and polls Fly only while wanted_until is ahead. Database clock on both sides.

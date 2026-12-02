@@ -59,7 +59,7 @@ async def encode_whatsapp_audio(data: bytes, mime: str) -> tuple[bytes, str, str
     if mime == "audio/mpeg":
         return data, "burkimbia.mp3", mime
     if mime not in {"audio/wav", "audio/x-wav"} or not data.startswith(b"RIFF"):
-        raise MediaError("Format audio BurkimbIA inattendu.")
+        raise MediaError("Format audio inattendu.")
     binary = os.environ.get("FFMPEG_BINARY") or shutil.which("ffmpeg")
     if not binary:
         raise MediaError("La conversion audio est momentanément indisponible.")
